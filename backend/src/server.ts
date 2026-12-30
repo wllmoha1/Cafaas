@@ -1,0 +1,110 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import express from 'express';
+import cors from 'cors';
+import { config } from './config.js';
+import { getDb } from './db/database.js';
+import { seedDatabase } from './db/seed.js';
+import { getPublicConfig } from './services/settings.js';
+import { startScheduler } from './services/scheduler.js';
+import { authRouter } from './routes/auth.js';
+import { tripsRouter } from './routes/trips.js';
+import { ticketsRouter } from './routes/tickets.js';
+import { paymentsRouter } from './routes/payments.js';
+import { driverRouter } from './routes/driver.js';
+import { adminRouter } from './routes/admin.js';
+
+export function createApp() {
+  const app = express();
+
+  app.use(
+    cors({
+      origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(','),
+      credentials: true,
+    }),
+  );
+  app.use(express.json({ limit: '2mb' }));
+
+  // Serve CAFAAS brand assets (logo & icon)
+  if (fs.existsSync(config.brandAssetsDir)) {
+    app.use('/brand', express.static(config.brandAssetsDir));
+  }
+
+  // Health & public config (live Admin-managed settings!)
+  app.get('/api/health', (_req, res) => {
+    res.json({ status: 'ok', service: 'CAFAAS API', time: new Date().toISOString() });
+  });
+
+  app.get('/api/config', (_req, res) => {
+    res.json(getPublicConfig());
+  });
+
+  // Domain routes
+  app.use('/api/auth', authRouter);
+  app.use('/api/trips', tripsRouter);
+  app.use('/api/tickets', ticketsRouter);
+  app.use('/api/payments', paymentsRouter);
+  app.use('/api/driver', driverRouter);
+  app.use('/api/admin', adminRouter);
+
+  // Serve built Admin Web Control Panel at /admin
+  if (fs.existsSync(config.adminWebDistDir)) {
+    app.use('/admin', express.static(config.adminWebDistDir));
+    app.get('/admin/*', (_req, res) => {
+      res.sendFile(path.join(config.adminWebDistDir, 'index.html'));
+    });
+  }
+
+  // Serve built Android APKs for direct download at /downloads
+  const apkDir = path.resolve(config.brandAssetsDir, '..', '..', 'apk');
+  if (fs.existsSync(apkDir)) {
+    app.use('/downloads', express.static(apkDir));
+  }
+
+  app.get('/', (_req, res) => {
+    const landingHtml = path.resolve(config.brandAssetsDir, '..', '..', 'infinityfree_htdocs', 'index.html');
+    if (fs.existsSync(landingHtml)) {
+      res.sendFile(landingHtml);
+      return;
+    }
+    res.json({
+      app: 'CAFAAS API',
+      version: '2.0.0',
+      adminPanel: '/admin',
+      downloads: {
+        passengerApk: '/downloads/CAFAAS-Passenger.apk',
+        driverApk: '/downloads/CAFAAS-Driver.apk',
+      },
+      docs: {
+        config: '/api/config',
+        trips: '/api/trips',
+        routes: '/api/trips/routes',
+        health: '/api/health',
+      },
+    });
+  });
+
+  // Central error handler (no stack traces leaked)
+  app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    console.error('[CAFAAS API Error]', err.message);
+    res.status(500).json({ error: 'Khalad farsamo ayaa ka dhacay server-ka.' });
+  });
+
+  return app;
+}
+
+const isEntrypoint = process.argv[1]?.includes('server');
+if (isEntrypoint) {
+  getDb();
+  seedDatabase();
+  startScheduler();
+  const app = createApp();
+  const server = app.listen(config.port, '0.0.0.0', () => {
+    console.log(`CAFAAS Backend API running on http://0.0.0.0:${config.port}`);
+    console.log(`CAFAAS Admin Web Panel -> http://localhost:${config.port}/admin`);
+  });
+  server.on('error', (err) => {
+    console.error('[CAFAAS Server Error]', err);
+    process.exit(1);
+  });
+}

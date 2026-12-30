@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="so">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CAFAAS — Soo Deji App-ka &amp; Tikidyada Gobollada Soomaaliya</title>
+    <link rel="icon" href="/brand/cafaas_icon.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet" />
+    <style>
+      :root {
+        --dark: #064e3b;
+        --brand: #0f766e;
+        --light: #14b8a6;
+        --soft: #ecfdf5;
+        --accent: #f59e0b;
+        --accent-soft: #fef3c7;
+        --ink: #0f172a;
+        --muted: #475569;
+        --border: #e2e8f0;
+        --bg: #f4f7f6;
+      }
+      * { box-sizing: border-box; }
+      html { scroll-behavior: smooth; }
+      body {
+        margin: 0;
+        font-family: 'Inter', system-ui, -apple-system, sans-serif;
+        background: var(--bg);
+        color: var(--ink);
+        -webkit-font-smoothing: antialiased;
+      }
+      header {
+        background:
+          radial-gradient(circle at 85% 15%, rgba(245, 158, 11, 0.2), transparent 36%),
+          radial-gradient(circle at 12% 85%, rgba(20, 184, 166, 0.24), transparent 40%),
+          linear-gradient(135deg, var(--dark) 0%, #0a6353 55%, var(--brand) 100%);
+        color: #fff;
+        padding: 22px 20px 84px;
+      }
+      .wrap { max-width: 1120px; margin: 0 auto; }
+      nav {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 52px;
+        flex-wrap: wrap;
+      }
+      .logo {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-weight: 900;
+        font-size: 22px;
+        letter-spacing: 0.04em;
+        color: #fff;
+        text-decoration: none;
+      }
+      .logo img {
+        width: 44px;
+        height: 44px;
+        border-radius: 13px;
+        box-shadow: 0 8px 20px rgba(0, 0, 0, 0.22);
+      }
+      .nav-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        padding: 12px 20px;
+        border-radius: 12px;
+        font-weight: 700;
+        text-decoration: none;
+        font-size: 14px;
+        transition: transform 0.14s ease, box-shadow 0.14s ease;
+        cursor: pointer;
+        border: none;
+      }
+      .btn:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.14); }
+      .btn-amber { background: var(--accent); color: var(--ink); }
+      .btn-primary { background: var(--dark); color: #fff; }
+      .btn-white { background: #fff; color: var(--dark); }
+      .btn-outline { border: 1.5px solid rgba(255, 255, 255, 0.45); color: #fff; background: rgba(255,255,255,0.06); }
+      .btn-ghost { color: #d1fae5; background: transparent; padding: 10px 12px; }
+      .status-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 14px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.14);
+        border: 1px solid rgba(255, 255, 255, 0.24);
+        font-size: 12.5px;
+        font-weight: 700;
+        margin-bottom: 18px;
+      }
+      .dot { width: 9px; height: 9px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.22); }
+      .hero-grid {
+        display: grid;
+        grid-template-columns: 1.15fr 0.85fr;
+        gap: 36px;
+        align-items: center;
+      }
+      @media (max-width: 860px) { .hero-grid { grid-template-columns: 1fr; } }
+      h1 { font-size: clamp(32px, 5vw, 50px); margin: 0 0 16px; line-height: 1.1; font-weight: 900; letter-spacing: -0.02em; }
+      .lead { font-size: 16.5px; color: #d1fae5; max-width: 600px; line-height: 1.65; margin: 0 0 28px; }
+      .cta-row { display: flex; gap: 12px; flex-wrap: wrap; }
+      .hero-panel {
+        background: rgba(255, 255, 255, 0.1);
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 22px;
+        padding: 24px;
+        backdrop-filter: blur(8px);
+      }
+      .hero-stat { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+      .stat-box {
+        background: rgba(255, 255, 255, 0.1);
+        border-radius: 14px;
+        padding: 16px;
+      }
+      .stat-box strong { display: block; font-size: 24px; font-weight: 900; }
+      .stat-box span { font-size: 12px; color: #d1fae5; }
+
+      .section { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+      .download-band { margin-top: -46px; margin-bottom: 56px; }
+      .download-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 20px; }
+      .dl-card {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 22px;
+        padding: 28px;
+        box-shadow: 0 16px 40px rgba(6, 78, 59, 0.08);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .dl-head { display: flex; align-items: center; gap: 14px; }
+      .dl-icon {
+        width: 56px;
+        height: 56px;
+        border-radius: 16px;
+        background: var(--soft);
+        color: var(--dark);
+        display: grid;
+        place-items: center;
+        font-size: 26px;
+        font-weight: 900;
+      }
+      .dl-card h3 { margin: 0; font-size: 20px; color: var(--dark); }
+      .dl-card p { margin: 0; color: var(--muted); font-size: 14px; line-height: 1.55; }
+      .dl-meta { font-size: 12.5px; color: var(--muted); display: flex; gap: 10px; flex-wrap: wrap; }
+      .chip {
+        background: var(--soft);
+        color: var(--dark);
+        padding: 4px 10px;
+        border-radius: 999px;
+        font-weight: 700;
+        font-size: 11.5px;
+      }
+      .chip-amber { background: var(--accent-soft); color: #92400e; }
+
+      .sec-title { font-size: 26px; font-weight: 900; color: var(--dark); margin: 0 0 8px; }
+      .sec-sub { color: var(--muted); font-size: 15px; margin: 0 0 24px; }
+      .feat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; margin-bottom: 56px; }
+      .card {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 22px;
+      }
+      .card h4 { margin: 0 0 8px; color: var(--dark); font-size: 16.5px; }
+      .card p { margin: 0; color: var(--muted); font-size: 13.8px; line-height: 1.58; }
+
+      .steps {
+        background: #fff;
+        border: 1px solid var(--border);
+        border-radius: 22px;
+        padding: 28px;
+        margin-bottom: 56px;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 20px;
+      }
+      .step-num {
+        width: 32px;
+        height: 32px;
+        border-radius: 10px;
+        background: var(--dark);
+        color: #fff;
+        display: grid;
+        place-items: center;
+        font-weight: 800;
+        margin-bottom: 10px;
+      }
+
+      .contact-strip {
+        background: linear-gradient(135deg, var(--dark), var(--brand));
+        color: #fff;
+        border-radius: 22px;
+        padding: 32px;
+        margin-bottom: 48px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 20px;
+        flex-wrap: wrap;
+      }
+      footer {
+        text-align: center;
+        padding: 28px 20px;
+        color: var(--muted);
+        font-size: 13px;
+        border-top: 1px solid var(--border);
+        background: #fff;
+      }
+      footer a { color: var(--dark); font-weight: 700; text-decoration: none; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="wrap">
+        <nav>
+          <a class="logo" href="/">
+            <img src="/brand/cafaas_icon.jpg" alt="CAFAAS" />
+            <span id="brandName">CAFAAS</span>
+          </a>
+          <div class="nav-links">
+            <a class="btn btn-ghost" href="#apps">Soo Deji App-yada</a>
+            <a class="btn btn-ghost" href="#features">Adeegyada</a>
+            <a class="btn btn-outline" href="/api/health">API Status</a>
+            <a class="btn btn-amber" href="/admin/">Maamulka Guud (Admin)</a>
+          </div>
+        </nav>
+
+        <div class="hero-grid">
+          <div>
+            <div class="status-pill">
+              <span class="dot" id="apiDot"></span>
+              <span id="apiStatusText">CAFAAS Server • Version <span id="appVerTop">2.0.0</span></span>
+            </div>
+            <h1>Safarkaaga Gobollada Soomaaliya oo Fudud, Degdeg &amp; Amni ah</h1>
+            <p class="lead" id="brandTagline">
+              CAFAAS wuxuu isku xiraa darawalada gaadiidka isaga kala goosha gobollada Soomaaliya iyo shacabka — Tikid QR ah, lacag-bixin PIN toos ah (Hormuud EVC Plus, Somnet, ZAAD, Sahal, eDahab), SMS otomaatig ah, iyo Badalaadda Hore.
+            </p>
+            <div class="cta-row">
+              <a class="btn btn-amber" href="#apps">⬇ Soo Deji Android APKs</a>
+              <a class="btn btn-outline" href="/admin/">Gal Xarunta Maamulka (Admin)</a>
+            </div>
+          </div>
+
+          <div class="hero-panel">
+            <div class="hero-stat">
+              <div class="stat-box">
+                <strong>5+</strong>
+                <span>Shirkadood (EVC, Somnet, ZAAD, Sahal, eDahab)</span>
+              </div>
+              <div class="stat-box">
+                <strong id="penaltyStat">20%</strong>
+                <span>Ganaaxa Bilaa Badalaad (Admin-ku beddelaa)</span>
+              </div>
+              <div class="stat-box">
+                <strong>0%</strong>
+                <span>Ganaax haddii Badalaadda Hore la dalbado</span>
+              </div>
+              <div class="stat-box">
+                <strong>QR + SMS</strong>
+                <span>Xaqiijin &amp; Xasuusin Otomaatig ah</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- APK DOWNLOAD PORTAL -->
+    <section class="section download-band" id="apps">
+      <div class="download-grid">
+        <div class="dl-card">
+          <div class="dl-head">
+            <div class="dl-icon">🚌</div>
+            <div>
+              <h3>CAFAAS Rakaab (Passenger)</h3>
+              <div class="dl-meta">
+                <span class="chip">Android APK</span>
+                <span class="chip chip-amber" id="verPax">v2.0.0</span>
+              </div>
+            </div>
+          </div>
+          <p>
+            Raadi safarrada gobollada, eeg xogta darawalka iyo gaariga, dooro kursigaaga, ku darso <strong>Badalaadda Hore</strong>, ku bixi lacagta shaashadda PIN-ka tooska ah, oo hel QR E-Ticket &amp; SMS otomaatig ah.
+          </p>
+          <a id="btnPassengerApk" class="btn btn-primary" href="/downloads/CAFAAS-Passenger.apk" download>
+            ⬇ Soo Deji CAFAAS-Passenger.apk
+          </a>
+        </div>
+
+        <div class="dl-card">
+          <div class="dl-head">
+            <div class="dl-icon">🚐</div>
+            <div>
+              <h3>CAFAAS Darawal (Driver)</h3>
+              <div class="dl-meta">
+                <span class="chip">Android APK</span>
+                <span class="chip chip-amber" id="verDrv">v2.0.0</span>
+              </div>
+            </div>
+          </div>
+          <p>
+            Is-diiwaangeli oo la xiriir CAFAAS, soo gudbi safarkaaga cusub, qiimaha iyo waqtiga dhaqaaqa, hubi QR tikidyada rakaabka (Check-in), oo la soco dakhligaaga tooska ah.
+          </p>
+          <a id="btnDriverApk" class="btn btn-primary" href="/downloads/CAFAAS-Driver.apk" download>
+            ⬇ Soo Deji CAFAAS-Driver.apk
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- FEATURES -->
+    <section class="section" id="features">
+      <h2 class="sec-title">Maxaa CAFAAS u Gaar ah?</h2>
+      <p class="sec-sub">Nidaam dhammaystiran oo si buuxda uga xukuman xarunta maamulka (Admin Panel).</p>
+      <div class="feat-grid">
+        <div class="card">
+          <h4>Lacag-bixin Multi-Carrier PIN</h4>
+          <p>Wuxuu si otomaatig ah u aqoonsadaa lambarka: Hormuud EVC Plus (*712*), Somnet (*812*), ZAAD (*880*), Sahal (*883*), eDahab (*110*) — shaashadda PIN-ka ayaa toos u soo baxda.</p>
+        </div>
+        <div class="card">
+          <h4>Badalaadda Hore (0% vs 20%)</h4>
+          <p>Rakaabku wuu ku darsan karaa caymiska badalaadda markuu goosanayo (0% ganaax) ama iska daayaa (20% ganaax oo Admin-ku mar kasta beddeli karo).</p>
+        </div>
+        <div class="card">
+          <h4>Tikid QR &amp; Shuruudo Cad</h4>
+          <p>Tikid kasta wuxuu wataa QR Code, waqtiga dhaqaaqa, goobta boosteejada, xogta darawalka &amp; gaariga, iyo fariin SMS otomaatig ah.</p>
+        </div>
+        <div class="card">
+          <h4>Awoodda Buuxda ee Admin-ka</h4>
+          <p>Maamuluhu wuxuu <a href="/admin/">/admin</a> ka maamuli karaa qiimaha, ganaaxa, koodadka USSD, darawalada, users-ka (beddelista password-ka user kasta!), iyo link-yada APK-yada.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- INSTALL STEPS -->
+    <section class="section">
+      <h2 class="sec-title">Sida loogu Shubo Android-ka</h2>
+      <p class="sec-sub">Saddex tallaabo oo fudud kadib soo dejinta APK-ga.</p>
+      <div class="steps">
+        <div>
+          <div class="step-num">1</div>
+          <strong>Soo deji APK-ga</strong>
+          <p style="color:var(--muted);font-size:13.5px;margin:6px 0 0;">Taabo badhanka sare si aad u soo dejiso <code>CAFAAS-Passenger.apk</code> ama <code>CAFAAS-Driver.apk</code>.</p>
+        </div>
+        <div>
+          <div class="step-num">2</div>
+          <strong>Oggolow Unknown Apps</strong>
+          <p style="color:var(--muted);font-size:13.5px;margin:6px 0 0;">Fur faylka la soo dejiyay; haddii mobilku ku weydiiyo, dooro <em>Allow from this source</em>.</p>
+        </div>
+        <div>
+          <div class="step-num">3</div>
+          <strong>Abuur Akoon / Soo Gal</strong>
+          <p style="color:var(--muted);font-size:13.5px;margin:6px 0 0;">Ku soo gal lambarkaaga taleefanka iyo furahaaga sirta ah si aad u bilowdo safarkaaga.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SUPPORT STRIP -->
+    <section class="section">
+      <div class="contact-strip">
+        <div>
+          <h3 style="margin:0 0 6px;font-size:22px;">Ma tahay Darawal raba inuu ku biiro CAFAAS?</h3>
+          <p style="margin:0;color:#d1fae5;font-size:14.5px;" id="contactInfo">
+            Soo deji app-ka Darawalka ama kala soo xiriir xarunta CAFAAS si kooxdeennu kuu ansixiso.
+          </p>
+        </div>
+        <div class="cta-row">
+          <a id="btnWhatsapp" class="btn btn-amber" href="https://wa.me/252619232487" target="_blank" rel="noopener">WhatsApp CAFAAS</a>
+          <a class="btn btn-white" href="/admin/">Admin Panel</a>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      © 2026 <strong id="footerBrand">CAFAAS</strong> — Somalia Intercity Travel Ticketing Platform •
+      <a href="/admin/">Maamulka</a> • <a href="/api/health">API Health</a> • <span id="footerHost">cafaas</span>
+    </footer>
+
+    <script>
+      if (location && location.hostname) {
+        document.getElementById('footerHost').textContent = location.hostname;
+      }
+      fetch('/api/health')
+        .then((r) => r.json())
+        .then((d) => {
+          if (d && d.status === 'ok') {
+            document.getElementById('apiDot').style.background = '#4ade80';
+          }
+        })
+        .catch(() => {
+          document.getElementById('apiDot').style.background = '#f59e0b';
+        });
+
+      fetch('/api/config')
+        .then((r) => r.json())
+        .then((cfg) => {
+          if (!cfg || !cfg.appName) return;
+          document.getElementById('brandName').textContent = cfg.appName;
+          document.getElementById('footerBrand').textContent = cfg.appName;
+          if (cfg.tagline) document.getElementById('brandTagline').textContent = cfg.tagline;
+          if (cfg.appVersion) {
+            document.getElementById('appVerTop').textContent = cfg.appVersion;
+            document.getElementById('verPax').textContent = 'v' + cfg.appVersion;
+            document.getElementById('verDrv').textContent = 'v' + cfg.appVersion;
+          }
+          if (cfg.rebooking && cfg.rebooking.noShowPenaltyPercent !== undefined) {
+            document.getElementById('penaltyStat').textContent = cfg.rebooking.noShowPenaltyPercent + '%';
+          }
+          if (cfg.passengerApkUrl) {
+            document.getElementById('btnPassengerApk').setAttribute('href', cfg.passengerApkUrl);
+          }
+          if (cfg.driverApkUrl) {
+            document.getElementById('btnDriverApk').setAttribute('href', cfg.driverApkUrl);
+          }
+          if (cfg.supportPhone || cfg.supportEmail) {
+            document.getElementById('contactInfo').textContent =
+              'La xiriir: ' + (cfg.supportPhone || '') + (cfg.supportEmail ? ' • ' + cfg.supportEmail : '');
+          }
+          if (cfg.supportWhatsapp) {
+            const digits = cfg.supportWhatsapp.replace(/\D/g, '');
+            document.getElementById('btnWhatsapp').setAttribute('href', 'https://wa.me/' + digits);
+          }
+        })
+        .catch(() => {});
+    </script>
+  </body>
+</html>

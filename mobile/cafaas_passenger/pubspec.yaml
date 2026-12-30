@@ -1,0 +1,28 @@
+name: cafaas_passenger
+description: CAFAAS Passenger App — Intercity Somalia travel booking, live driver/vehicle info, QR E-Ticket, Badalaad Hore protection & switching.
+version: 1.0.0+1
+publish_to: none
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cafaas_core:
+    path: ../cafaas_core
+  qr_flutter: ^4.1.0
+  url_launcher: ^6.3.1
+
+dependency_overrides:
+  shared_preferences_android: 2.4.28
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/brand/

@@ -1,0 +1,570 @@
+import { describe, it, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_PATH = ':memory:';
+process.env.PAYMENT_MODE = 'sandbox';
+process.env.SMS_MODE = 'sandbox';
+
+let server: Server;
+let baseUrl: string;
+let adminToken: string;
+let passengerToken: string;
+let driver1Token: string;
+
+async function api(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(init.headers ?? {}),
+    },
+  });
+  const text = await res.text();
+  let json: Record<string, unknown> = {};
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = { raw: text };
+  }
+  return { status: res.status, data: json };
+}
+
+before(async () => {
+  // Dynamic import so process.env.DATABASE_PATH = ':memory:' is applied before config.ts evaluates
+  const { createApp } = await import('../src/server.js');
+  const { resetDbForTests } = await import('../src/db/database.js');
+  const { seedDatabase } = await import('../src/db/seed.js');
+
+  resetDbForTests();
+  seedDatabase();
+  const app = createApp();
+  await new Promise<void>((resolve) => {
+    server = app.listen(0, () => resolve());
+  });
+  const addr = server.address() as AddressInfo;
+  baseUrl = `http://127.0.0.1:${addr.port}`;
+
+  const adminLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ phone: '+252610000001', password: 'CafaasAdmin2026!' }),
+  });
+  assert.equal(adminLogin.status, 200);
+  adminToken = String(adminLogin.data.token);
+
+  const paxLogin = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ phone: '+252615123456', password: 'Passenger2026!' }),
+  });
+  assert.equal(paxLogin.status, 200);
+  passengerToken = String(paxLogin.data.token);
+
+  const d1Login = await api('/api/auth/login', {
+    method: 'POST',
+    body: JSON.stringify({ phone: '+252615111222', password: 'Driver2026!' }),
+  });
+  assert.equal(d1Login.status, 200);
+  driver1Token = String(d1Login.data.token);
+
+  // Switch first tests to instant sandbox mode; dedicated test below exercises ussd_direct + incoming SMS!
+  await api('/api/admin/settings/payment_flow_mode', {
+    method: 'PUT',
+    headers: { Authorization: `Bearer ${adminToken}` },
+    body: JSON.stringify({ value: 'sandbox' }),
+  });
+});
+
+after(async () => {
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+});
+
+describe('CAFAAS API End-to-End', () => {
+  it('serves health, public config with CAFAAS brand and default 20% penalty', async () => {
+    const health = await api('/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.service, 'CAFAAS API');
+
+    const cfg = await api('/api/config');
+    assert.equal(cfg.status, 200);
+    assert.equal(cfg.data.appName, 'CAFAAS');
+    const rebook = cfg.data.rebooking as Record<string, unknown>;
+    assert.equal(rebook.noShowPenaltyPercent, 20);
+    assert.equal(rebook.addonEnabled, true);
+  });
+
+  it('supports driver self-registration + contact CAFAAS + Admin approval flow', async () => {
+    const reg = await api('/api/auth/driver-register', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Cali Yuusuf Geelle',
+        phone: '+252618001122',
+        password: 'NewDriver2026!',
+        nationalId: 'SO-99881',
+        licenseNo: 'DL-MOG-9988',
+        city: 'Muqdisho',
+        experienceYears: 5,
+        plateNumber: 'SO-TEST-99',
+        vehicleType: 'Hiace',
+        makeModel: 'Toyota Hiace 2021',
+        totalSeats: 14,
+        contactMessage: 'Waxaan rabaa inaan ku biiro CAFAAS.',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.data.status, 'pending');
+    const newDriverToken = String(reg.data.token);
+    const driverId = String(reg.data.driverId);
+
+    // Pending driver cannot publish trips yet
+    const routesRes = await api('/api/trips/routes');
+    const route = (routesRes.data.routes as Array<{ id: string }>)[0];
+    const meRes = await api('/api/driver/me', {
+      headers: { Authorization: `Bearer ${newDriverToken}` },
+    });
+    const vehicle = (meRes.data.vehicles as Array<{ id: string }>)[0];
+    const blockedTrip = await api('/api/trips', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${newDriverToken}` },
+      body: JSON.stringify({
+        vehicleId: vehicle.id,
+        routeId: route.id,
+        departureAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+        priceUsd: 15,
+      }),
+    });
+    assert.equal(blockedTrip.status, 403);
+
+    // Admin approves driver
+    const approve = await api(`/api/admin/drivers/${driverId}`, {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ status: 'approved', adminNotes: 'La xaqiijiyay.' }),
+    });
+    assert.equal(approve.status, 200);
+
+    // Now approved driver can publish trip
+    const createdTrip = await api('/api/trips', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${newDriverToken}` },
+      body: JSON.stringify({
+        vehicleId: vehicle.id,
+        routeId: route.id,
+        departureAt: new Date(Date.now() + 12 * 3600_000).toISOString(),
+        priceUsd: 15,
+      }),
+    });
+    assert.equal(createdTrip.status, 201);
+  });
+
+  it('prevents double-booking and grants 0% penalty rebook when Badalaad Hore add-on is bought', async () => {
+    const tripsRes = await api('/api/trips?origin=Muqdisho&destination=Baydhabo');
+    const trips = tripsRes.data.trips as Array<{ id: string; price_usd: number }>;
+    assert.ok(trips.length >= 2);
+    const trip1 = trips[0];
+    const trip2 = trips[1];
+
+    // Book seat 1 WITH rebooking add-on + automatic EVC Plus payment
+    const book1 = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        tripId: trip1.id,
+        seatNumber: 1,
+        passengerName: 'Aamina Cabdullaahi',
+        passengerPhone: '+252615123456',
+        rebookingAddonSelected: true,
+        autoPayProvider: 'EVC_PLUS',
+        paymentPhone: '+252615123456',
+      }),
+    });
+    assert.equal(book1.status, 201);
+    const tk1 = book1.data.ticket as {
+      id: string;
+      status: string;
+      rebooking_addon_selected: number;
+      rebooking_addon_fee_usd: number;
+      total_price_usd: number;
+      base_fare_usd: number;
+    };
+    assert.equal(tk1.status, 'CONFIRMED');
+    assert.equal(tk1.rebooking_addon_selected, 1);
+    assert.equal(tk1.total_price_usd, tk1.base_fare_usd + tk1.rebooking_addon_fee_usd);
+
+    // Double booking same seat fails with 409
+    const dup = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        tripId: trip1.id,
+        seatNumber: 1,
+        passengerName: 'Qof Kale',
+        passengerPhone: '+252615222333',
+        rebookingAddonSelected: false,
+      }),
+    });
+    assert.equal(dup.status, 409);
+
+    // Also book seat 2 WITHOUT rebooking add-on + automatic ZAAD payment
+    const book2 = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        tripId: trip1.id,
+        seatNumber: 2,
+        passengerName: 'Aamina Lamaad',
+        passengerPhone: '+252615123456',
+        rebookingAddonSelected: false,
+        autoPayProvider: 'ZAAD',
+        paymentPhone: '+252634123456',
+      }),
+    });
+    assert.equal(book2.status, 201);
+    const tk2 = book2.data.ticket as { id: string; status: string; base_fare_usd: number };
+    assert.equal(tk2.status, 'CONFIRMED');
+
+    // Close boarding -> both missed passengers become REBOOK_ELIGIBLE
+    const closeRes = await api(`/api/trips/${trip1.id}/close-boarding`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${driver1Token}` },
+    });
+    assert.equal(closeRes.status, 200);
+    assert.equal(closeRes.data.missedCount, 2);
+
+    // Quote for tk1 (WITH add-on) => 0% penalty!
+    const q1 = await api(`/api/tickets/${tk1.id}/rebook-quote?newTripId=${trip2.id}`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(q1.status, 200);
+    const quote1 = q1.data.quote as { penaltyPercent: number; penaltyUsd: number; creditUsd: number };
+    assert.equal(quote1.penaltyPercent, 0);
+    assert.equal(quote1.penaltyUsd, 0);
+    assert.equal(quote1.creditUsd, tk1.base_fare_usd);
+
+    // Quote for tk2 (WITHOUT add-on) => 20% penalty!
+    const q2 = await api(`/api/tickets/${tk2.id}/rebook-quote?newTripId=${trip2.id}`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(q2.status, 200);
+    const quote2 = q2.data.quote as { penaltyPercent: number; penaltyUsd: number; creditUsd: number };
+    assert.equal(quote2.penaltyPercent, 20);
+    assert.equal(quote2.penaltyUsd, Math.round(tk2.base_fare_usd * 0.2 * 100) / 100);
+
+    // Admin dynamically changes penalty to 15% -> quote updates immediately!
+    const upd = await api('/api/admin/settings/no_show_penalty_percent', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ value: 15 }),
+    });
+    assert.equal(upd.status, 200);
+
+    const q2After = await api(`/api/tickets/${tk2.id}/rebook-quote?newTripId=${trip2.id}`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    const quote2After = q2After.data.quote as { penaltyPercent: number };
+    assert.equal(quote2After.penaltyPercent, 15);
+
+    // Restore default 20% penalty and transfer tk1 to trip2 seat 3
+    await api('/api/admin/settings/no_show_penalty_percent', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ value: 20 }),
+    });
+
+    const rebook1 = await api(`/api/tickets/${tk1.id}/rebook`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        newTripId: trip2.id,
+        newSeatNumber: 3,
+      }),
+    });
+    assert.equal(rebook1.status, 201);
+    const newTk1 = rebook1.data.newTicket as { status: string; seat_number: number };
+    assert.equal(newTk1.status, 'CONFIRMED');
+    assert.equal(newTk1.seat_number, 3);
+
+    // Verify SMS logs captured booking + missed-trip + rebooking + driver approval SMS
+    const smsRes = await api('/api/admin/sms-logs', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(smsRes.status, 200);
+    const logs = smsRes.data.logs as Array<{ template: string }>;
+    const templates = new Set(logs.map((l) => l.template));
+    assert.ok(templates.has('TICKET_CONFIRMED'));
+    assert.ok(templates.has('MISSED_TRIP_REBOOK'));
+    assert.ok(templates.has('TICKET_REBOOKED'));
+    assert.ok(templates.has('DRIVER_STATUS_CHANGED'));
+  });
+
+  it('handles OTP login and driver-fault cancellation with 0% penalty', async () => {
+    const otpReq = await api('/api/auth/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252617445566' }),
+    });
+    assert.equal(otpReq.status, 200);
+    const code = String(otpReq.data.sandboxOtp);
+    assert.equal(code.length, 6);
+
+    const otpVerify = await api('/api/auth/verify-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone: '+252617445566',
+        code,
+        fullName: 'Faarax Warsame',
+      }),
+    });
+    assert.equal(otpVerify.status, 200);
+    const otpToken = String(otpVerify.data.token);
+
+    // Book a Hargeysa -> Berbera ticket without add-on
+    const hrgTrips = await api('/api/trips?origin=Hargeysa&destination=Berbera');
+    const trip = (hrgTrips.data.trips as Array<{ id: string; price_usd: number }>)[0];
+    const booked = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${otpToken}` },
+      body: JSON.stringify({
+        tripId: trip.id,
+        seatNumber: 1,
+        passengerName: 'Faarax Warsame',
+        passengerPhone: '+252617445566',
+        rebookingAddonSelected: false,
+        autoPayProvider: 'SAHAL',
+        paymentPhone: '+252907445566',
+      }),
+    });
+    assert.equal(booked.status, 201);
+    const tkId = String((booked.data.ticket as { id: string }).id);
+
+    // Admin cancels trip (driver fault) => 0% penalty even without add-on!
+    const cancel = await api(`/api/trips/${trip.id}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ reason: 'Gaarigu wuu xumaaday' }),
+    });
+    assert.equal(cancel.status, 200);
+
+    const quoteRes = await api(`/api/tickets/${tkId}/rebook-quote`, {
+      headers: { Authorization: `Bearer ${otpToken}` },
+    });
+    const q = quoteRes.data.quote as { reason: string; penaltyPercent: number; creditUsd: number };
+    assert.equal(q.reason, 'driver_fault');
+    assert.equal(q.penaltyPercent, 0);
+    assert.equal(q.creditUsd, trip.price_usd);
+  });
+
+  it('builds exact multi-carrier USSD PIN prompts (Hormuud *712*, Somnet *812*) and auto-confirms via receipt SMS', async () => {
+    // Enable ussd_direct
+    await api('/api/admin/settings/payment_flow_mode', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ value: 'ussd_direct' }),
+    });
+
+    const tripsRes = await api('/api/trips?origin=Garowe&destination=Gaalkacyo');
+    const trip = (tripsRes.data.trips as Array<{ id: string; price_usd: number }>)[0];
+
+    // 1) Hormuud EVC Plus => *712*619232487*amount#
+    const book = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        tripId: trip.id,
+        seatNumber: 2,
+        passengerName: 'Aamina Cabdullaahi',
+        passengerPhone: '+252615123456',
+        rebookingAddonSelected: true,
+        autoPayProvider: 'EVC_PLUS',
+        paymentPhone: '+252615123456',
+      }),
+    });
+    assert.equal(book.status, 201);
+    const tk = book.data.ticket as { id: string; status: string; total_price_usd: number };
+    const payWrap = book.data.payment as {
+      payment: { id: string; status: string; ussd_code: string };
+      launch: { flowMode: string; ussdCode: string; dialUri: string; receiverPhone: string };
+    };
+    const expectedAmt = Number.isInteger(tk.total_price_usd)
+      ? String(tk.total_price_usd)
+      : tk.total_price_usd.toFixed(2).replace(/0$/, '');
+
+    assert.equal(tk.status, 'PENDING_PAYMENT');
+    assert.equal(payWrap.launch.flowMode, 'ussd_direct');
+    assert.equal(payWrap.launch.ussdCode, `*712*619232487*${expectedAmt}#`);
+    assert.equal(payWrap.launch.dialUri, `tel:*712*619232487*${expectedAmt}%23`);
+
+    // 2) Somnet => *812*619232487*amount#
+    const bookSomnet = await api('/api/tickets/book', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({
+        tripId: trip.id,
+        seatNumber: 3,
+        passengerName: 'Cali Somnet',
+        passengerPhone: '+252682223344',
+        rebookingAddonSelected: false,
+        autoPayProvider: 'SOMNET',
+        paymentPhone: '+252682223344',
+      }),
+    });
+    assert.equal(bookSomnet.status, 201);
+    const paySomnet = bookSomnet.data.payment as {
+      launch: { ussdCode: string; dialUri: string };
+    };
+    assert.equal(paySomnet.launch.ussdCode, `*812*619232487*${trip.price_usd}#`);
+    assert.equal(paySomnet.launch.dialUri, `tel:*812*619232487*${trip.price_usd}%23`);
+
+    // Simulate incoming EVC Plus confirmation SMS arriving on the CAFAAS receiver SIM (619232487)
+    const smsWebhook = await api('/api/payments/incoming-sms', {
+      method: 'POST',
+      body: JSON.stringify({
+        sender: 'EVCPlus',
+        body: `[-EVCPlus-] Waxaad $${expectedAmt} ka heshay 615123456 Taariikh: 30/12/2026.`,
+      }),
+    });
+    assert.equal(smsWebhook.status, 200);
+    assert.equal(smsWebhook.data.matched, true);
+    assert.equal(smsWebhook.data.ticketStatus, 'CONFIRMED');
+
+    // Polling endpoint now returns CONFIRMED automatically!
+    const statusRes = await api(`/api/payments/${payWrap.payment.id}/status`, {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(statusRes.status, 200);
+    assert.equal(statusRes.data.ticketStatus, 'CONFIRMED');
+  });
+
+  it('persists newly registered passenger credentials, profile updates, and password changes', async () => {
+    const reg = await api('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({
+        fullName: 'Mohamed Test User',
+        phone: '+252689266188',
+        email: 'mohamed.test@cafaas.so',
+        password: 'OldPassword123!',
+      }),
+    });
+    assert.equal(reg.status, 201);
+    const token = String(reg.data.token);
+
+    // Log in again with the saved phone & password
+    const login1 = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252689266188', password: 'OldPassword123!' }),
+    });
+    assert.equal(login1.status, 200);
+
+    // Update profile
+    const upd = await api('/api/auth/me', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ fullName: 'Mohamed Cabdullaahi', email: 'm.cabdi@cafaas.so' }),
+    });
+    assert.equal(upd.status, 200);
+    assert.equal(upd.data.fullName, 'Mohamed Cabdullaahi');
+
+    // Change password
+    const chg = await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        currentPassword: 'OldPassword123!',
+        newPassword: 'NewPassword456!',
+      }),
+    });
+    assert.equal(chg.status, 200);
+
+    // Old password fails, new password succeeds
+    const badLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252689266188', password: 'OldPassword123!' }),
+    });
+    assert.equal(badLogin.status, 401);
+    const goodLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252689266188', password: 'NewPassword456!' }),
+    });
+    assert.equal(goodLogin.status, 200);
+    assert.equal((goodLogin.data.user as { fullName: string }).fullName, 'Mohamed Cabdullaahi');
+  });
+
+  it('gives admin full user creation, user password reset, own password change, and APK download config', async () => {
+    const boot = await api('/api/admin/bootstrap', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(boot.status, 200);
+    assert.ok(Array.isArray(boot.data.settings) && (boot.data.settings as unknown[]).length > 10);
+
+    const cfg = await api('/api/config');
+    assert.equal(cfg.status, 200);
+    assert.ok(String(cfg.data.passengerApkUrl).includes('CAFAAS-Passenger.apk'));
+    assert.ok(String(cfg.data.driverApkUrl).includes('CAFAAS-Driver.apk'));
+
+    const created = await api('/api/admin/users', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        fullName: 'Xasan Test',
+        phone: '+252618889900',
+        password: 'InitialPass1!',
+        role: 'passenger',
+        creditBalance: 5,
+      }),
+    });
+    assert.equal(created.status, 201);
+    const uid = String((created.data.user as { id: string }).id);
+
+    const reset = await api(`/api/admin/users/${uid}/reset-password`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ newPassword: 'AdminResetPass2!', notifySms: true }),
+    });
+    assert.equal(reset.status, 200);
+
+    const failOld = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252618889900', password: 'InitialPass1!' }),
+    });
+    assert.equal(failOld.status, 401);
+
+    const okNew = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252618889900', password: 'AdminResetPass2!' }),
+    });
+    assert.equal(okNew.status, 200);
+
+    // Admin deletes the temp user
+    const del = await api(`/api/admin/users/${uid}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(del.status, 200);
+
+    // Admin changes own password and changes it back
+    const adminChg = await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        currentPassword: 'CafaasAdmin2026!',
+        newPassword: 'TempAdminPass99!',
+      }),
+    });
+    assert.equal(adminChg.status, 200);
+
+    const adminLoginNew = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252610000001', password: 'TempAdminPass99!' }),
+    });
+    assert.equal(adminLoginNew.status, 200);
+
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminLoginNew.data.token}` },
+      body: JSON.stringify({
+        currentPassword: 'TempAdminPass99!',
+        newPassword: 'CafaasAdmin2026!',
+      }),
+    });
+  });
+});

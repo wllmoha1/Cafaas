@@ -1,0 +1,1442 @@
+import React, { useEffect, useState, useCallback } from 'react';
+import { apiFetch, getToken, setToken } from './api';
+
+type Tab =
+  | 'overview'
+  | 'settings'
+  | 'drivers'
+  | 'routes'
+  | 'trips'
+  | 'tickets'
+  | 'users'
+  | 'payments'
+  | 'sms'
+  | 'messages'
+  | 'rebookings'
+  | 'audit'
+  | 'myaccount';
+
+interface SettingRow {
+  key: string;
+  value: string;
+  value_type: string;
+  category: string;
+  label_so: string;
+  description_so: string | null;
+}
+
+const fmtMoney = (v: unknown) => `$${Number(v ?? 0).toFixed(2)}`;
+const fmtDate = (iso: unknown) => {
+  if (!iso) return '—';
+  const d = new Date(String(iso));
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toISOString().replace('T', ' ').slice(0, 16);
+};
+
+function statusBadge(status: string) {
+  const s = status.toUpperCase();
+  if (['APPROVED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'SUCCEEDED', 'SENT', 'SCHEDULED', 'REPLIED'].includes(s)) {
+    return <span className="badge badge-green">{status}</span>;
+  }
+  if (['PENDING', 'PENDING_PAYMENT', 'REBOOK_ELIGIBLE', 'BOARDING', 'DELAYED', 'OPEN'].includes(s)) {
+    return <span className="badge badge-amber">{status}</span>;
+  }
+  if (['REJECTED', 'SUSPENDED', 'CANCELLED', 'FAILED', 'NO_SHOW'].includes(s)) {
+    return <span className="badge badge-red">{status}</span>;
+  }
+  if (['TRANSFERRED', 'DEPARTED', 'REFUNDED'].includes(s)) {
+    return <span className="badge badge-blue">{status}</span>;
+  }
+  return <span className="badge badge-gray">{status}</span>;
+}
+
+export default function App() {
+  const [token, setTokenState] = useState<string | null>(getToken());
+  const [tab, setTab] = useState<Tab>('overview');
+  const [toast, setToast] = useState<{ msg: string; error?: boolean } | null>(null);
+
+  // Login state
+  const [loginPhone, setLoginPhone] = useState('+252610000001');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [loginLoading, setLoginLoading] = useState(false);
+
+  // Data state
+  const [overview, setOverview] = useState<Record<string, Record<string, unknown>> | null>(null);
+  const [settings, setSettings] = useState<SettingRow[]>([]);
+  const [settingDraft, setSettingDraft] = useState<Record<string, string>>({});
+  const [drivers, setDrivers] = useState<Array<Record<string, unknown>>>([]);
+  const [routes, setRoutes] = useState<Array<Record<string, unknown>>>([]);
+  const [trips, setTrips] = useState<Array<Record<string, unknown>>>([]);
+  const [tickets, setTickets] = useState<Array<Record<string, unknown>>>([]);
+  const [users, setUsers] = useState<Array<Record<string, unknown>>>([]);
+  const [payments, setPayments] = useState<Array<Record<string, unknown>>>([]);
+  const [smsLogs, setSmsLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [messages, setMessages] = useState<Array<Record<string, unknown>>>([]);
+  const [rebookLogs, setRebookLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
+
+  // Forms / modals
+  const [newRoute, setNewRoute] = useState({
+    originCity: '',
+    destinationCity: '',
+    pickupPoint: '',
+    dropoffPoint: '',
+    distanceKm: '200',
+    estDurationMin: '240',
+    minPriceUsd: '5',
+    maxPriceUsd: '50',
+  });
+  const [manualSms, setManualSms] = useState({ toPhone: '', message: '' });
+  const [overrideModal, setOverrideModal] = useState<Record<string, unknown> | null>(null);
+  const [overrideForm, setOverrideForm] = useState({ newTripId: '', newSeatNumber: '1', waivePenalty: true });
+  const [tripEditModal, setTripEditModal] = useState<Record<string, unknown> | null>(null);
+  const [tripEditForm, setTripEditForm] = useState({ priceUsd: '', status: 'scheduled', delayMinutes: '0', termsText: '' });
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [adminProfile, setAdminProfile] = useState<{ id: string; fullName: string; phone: string; email?: string | null } | null>(null);
+  const [profileForm, setProfileForm] = useState({ fullName: '', email: '' });
+  const [adminPwForm, setAdminPwForm] = useState({ currentPassword: '', newPassword: '', confirmPassword: '' });
+
+  // User CRUD & Reset Password modals
+  const [createUserModal, setCreateUserModal] = useState(false);
+  const [createUserForm, setCreateUserForm] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    password: '',
+    role: 'passenger',
+    creditBalance: '0',
+  });
+  const [editUserModal, setEditUserModal] = useState<Record<string, unknown> | null>(null);
+  const [editUserForm, setEditUserForm] = useState({
+    fullName: '',
+    phone: '',
+    email: '',
+    role: 'passenger',
+    creditBalance: '0',
+    isActive: true,
+  });
+  const [resetPwUser, setResetPwUser] = useState<Record<string, unknown> | null>(null);
+  const [resetPwForm, setResetPwForm] = useState({ newPassword: '', confirmPassword: '', notifySms: false });
+
+  const notify = useCallback((msg: string, error = false) => {
+    setToast({ msg, error });
+    window.setTimeout(() => setToast(null), 3600);
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    if (!token) return;
+    setLoadError(null);
+    try {
+      const data = await apiFetch<{
+        me: { id: string; fullName: string; phone: string; email?: string | null };
+        overview: { metrics: Record<string, unknown>; activePolicy: Record<string, unknown> };
+        settings: SettingRow[];
+        drivers: Array<Record<string, unknown>>;
+        routes: Array<Record<string, unknown>>;
+        trips: Array<Record<string, unknown>>;
+        tickets: Array<Record<string, unknown>>;
+        users: Array<Record<string, unknown>>;
+        payments: Array<Record<string, unknown>>;
+        smsLogs: Array<Record<string, unknown>>;
+        messages: Array<Record<string, unknown>>;
+        rebookLogs: Array<Record<string, unknown>>;
+        auditLogs: Array<Record<string, unknown>>;
+      }>('/api/admin/bootstrap');
+      setAdminProfile(data.me);
+      setProfileForm({ fullName: data.me.fullName ?? '', email: data.me.email ?? '' });
+      setOverview(data.overview);
+      setSettings(data.settings ?? []);
+      const draft: Record<string, string> = {};
+      for (const s of data.settings ?? []) draft[s.key] = s.value;
+      setSettingDraft(draft);
+      setDrivers(data.drivers ?? []);
+      setRoutes(data.routes ?? []);
+      setTrips(data.trips ?? []);
+      setTickets(data.tickets ?? []);
+      setUsers(data.users ?? []);
+      setPayments(data.payments ?? []);
+      setSmsLogs(data.smsLogs ?? []);
+      setMessages(data.messages ?? []);
+      setRebookLogs(data.rebookLogs ?? []);
+      setAuditLogs(data.auditLogs ?? []);
+    } catch (err) {
+      const m = err instanceof Error ? err.message : 'Khalad xiriirka ah';
+      setLoadError(m);
+      if (m.toLowerCase().includes('token') || m.toLowerCase().includes('dhacay')) {
+        setToken(null);
+        setTokenState(null);
+      }
+      notify(m, true);
+    }
+  }, [token, notify]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setLoginLoading(true);
+    try {
+      const res = await apiFetch<{ token: string; user: { role: string } }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ phone: loginPhone, password: loginPassword }),
+      });
+      if (res.user.role !== 'admin') {
+        throw new Error('Akoonkan ma laha awoodda Maamulaha (Admin).');
+      }
+      setToken(res.token);
+      setTokenState(res.token);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Soo galiddu way fashilantay', true);
+    } finally {
+      setLoginLoading(false);
+    }
+  }
+
+  function logout() {
+    setToken(null);
+    setTokenState(null);
+  }
+
+  if (!token) {
+    return (
+      <div className="login-shell">
+        <form className="login-card" onSubmit={handleLogin}>
+          <img className="login-logo" src="/brand/cafaas_logo_horizontal.jpg" alt="CAFAAS" />
+          <p className="login-sub">Xarunta Maamulka Guud ee Nidaamka CAFAAS</p>
+          <div className="field">
+            <label>Lambarka Taleefanka (Admin)</label>
+            <input
+              value={loginPhone}
+              onChange={(e) => setLoginPhone(e.target.value)}
+              placeholder="+252610000001"
+              required
+            />
+          </div>
+          <div className="field">
+            <label>Furaha Sirta ah (Password)</label>
+            <input
+              type="password"
+              value={loginPassword}
+              onChange={(e) => setLoginPassword(e.target.value)}
+              placeholder="Geli furaha sirta ah"
+              required
+            />
+          </div>
+          <button className="btn btn-primary" style={{ width: '100%', justifyContent: 'center', padding: 12 }} disabled={loginLoading}>
+            {loginLoading ? 'Waa la hubinayaa...' : 'Soo Gal Maamulka'}
+          </button>
+          <p style={{ fontSize: 12, color: '#64748b', textAlign: 'center', marginTop: 14 }}>
+            Akoonka tijaabada: <code>+252610000001</code>
+          </p>
+        </form>
+        {createUserModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitCreateUser}>
+            <h3>Abuur Isticmaale Cusub</h3>
+            <div className="field"><label>Magaca oo Buuxa</label><input required value={createUserForm.fullName} onChange={(e) => setCreateUserForm({ ...createUserForm, fullName: e.target.value })} /></div>
+            <div className="field"><label>Taleefanka (+252...)</label><input required value={createUserForm.phone} onChange={(e) => setCreateUserForm({ ...createUserForm, phone: e.target.value })} /></div>
+            <div className="field"><label>Email (Ikhtiyaari)</label><input type="email" value={createUserForm.email} onChange={(e) => setCreateUserForm({ ...createUserForm, email: e.target.value })} /></div>
+            <div className="field"><label>Doorka (Role)</label>
+              <select value={createUserForm.role} onChange={(e) => setCreateUserForm({ ...createUserForm, role: e.target.value })}>
+                <option value="passenger">passenger (Rakaab)</option>
+                <option value="driver">driver (Darawal)</option>
+                <option value="admin">admin (Maamule)</option>
+              </select>
+            </div>
+            <div className="field"><label>Credit Wallet ($)</label><input type="number" step="any" value={createUserForm.creditBalance} onChange={(e) => setCreateUserForm({ ...createUserForm, creditBalance: e.target.value })} /></div>
+            <div className="field"><label>Furaha Sirta ah (min 6 xaraf)</label><input type="password" required minLength={6} value={createUserForm.password} onChange={(e) => setCreateUserForm({ ...createUserForm, password: e.target.value })} /></div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setCreateUserModal(false)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Abuur Isticmaalaha</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editUserModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitEditUser}>
+            <h3>Wax ka beddel: {String(editUserModal.full_name)}</h3>
+            <div className="field"><label>Magaca</label><input required value={editUserForm.fullName} onChange={(e) => setEditUserForm({ ...editUserForm, fullName: e.target.value })} /></div>
+            <div className="field"><label>Taleefanka</label><input required value={editUserForm.phone} onChange={(e) => setEditUserForm({ ...editUserForm, phone: e.target.value })} /></div>
+            <div className="field"><label>Email</label><input type="email" value={editUserForm.email} onChange={(e) => setEditUserForm({ ...editUserForm, email: e.target.value })} /></div>
+            <div className="field"><label>Doorka</label>
+              <select value={editUserForm.role} onChange={(e) => setEditUserForm({ ...editUserForm, role: e.target.value })}>
+                <option value="passenger">passenger</option>
+                <option value="driver">driver</option>
+                <option value="admin">admin</option>
+              </select>
+            </div>
+            <div className="field"><label>Credit Wallet ($)</label><input type="number" step="any" value={editUserForm.creditBalance} onChange={(e) => setEditUserForm({ ...editUserForm, creditBalance: e.target.value })} /></div>
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={editUserForm.isActive} onChange={(e) => setEditUserForm({ ...editUserForm, isActive: e.target.checked })} />
+                Akoonku wuu furan yahay (Active)
+              </label>
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setEditUserModal(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Kaydi</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {resetPwUser && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitResetUserPassword}>
+            <h3>Beddel Password: {String(resetPwUser.full_name)}</h3>
+            <p style={{ fontSize: 13, color: '#64748b', marginTop: 0 }}>{String(resetPwUser.phone)} ({String(resetPwUser.role)})</p>
+            <div className="field"><label>Furaha Sirta ah ee Cusub (min 6 xaraf)</label><input type="password" required minLength={6} value={resetPwForm.newPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, newPassword: e.target.value })} /></div>
+            <div className="field"><label>Xaqiiji Furaha Cusub</label><input type="password" required minLength={6} value={resetPwForm.confirmPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, confirmPassword: e.target.value })} /></div>
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={resetPwForm.notifySms} onChange={(e) => setResetPwForm({ ...resetPwForm, notifySms: e.target.checked })} />
+                U dir SMS ogeysiis ah isticmaalaha
+              </label>
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setResetPwUser(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Beddel Password-ka</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {toast && <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.msg}</div>}
+      </div>
+    );
+  }
+
+  const metrics = overview?.metrics ?? {};
+  const policy = overview?.activePolicy ?? {};
+
+  const navItems: Array<{ id: Tab; label: string; badge?: number }> = [
+    { id: 'overview', label: 'Guudmarka' },
+    { id: 'settings', label: 'Settings (Xeerarka)' },
+    { id: 'drivers', label: 'Darawalada', badge: Number(metrics.pendingDrivers ?? 0) || undefined },
+    { id: 'routes', label: 'Waddooyinka' },
+    { id: 'trips', label: 'Safarada' },
+    { id: 'tickets', label: 'Tikidyada & Badalaadda', badge: Number(metrics.rebookEligibleTickets ?? 0) || undefined },
+    { id: 'users', label: 'Isticmaalayaasha' },
+    { id: 'payments', label: 'Lacag-bixinta' },
+    { id: 'sms', label: 'SMS Outbox' },
+    { id: 'messages', label: 'Fariimaha Darawalada', badge: Number(metrics.openContactMessages ?? 0) || undefined },
+    { id: 'rebookings', label: 'Taariikhda Badalaadda' },
+    { id: 'audit', label: 'Audit Logs' },
+    { id: 'myaccount', label: 'Akoonkayga (Admin)' },
+  ];
+
+  async function saveAllSettings() {
+    try {
+      await apiFetch('/api/admin/settings', {
+        method: 'PUT',
+        body: JSON.stringify({ settings: settingDraft }),
+      });
+      notify('Dhammaan xeerarka CAFAAS si guul ah ayaa loo cusbooneysiiyay!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad baa dhacay', true);
+    }
+  }
+
+  async function updateDriverStatus(id: string, status: string) {
+    const adminNotes = window.prompt('Faallo/fariin darawalka loo dirayo (ikhtiyaari):', '') ?? undefined;
+    try {
+      await apiFetch(`/api/admin/drivers/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status, adminNotes }),
+      });
+      notify(`Darawalka xaaladdiisa waa loo beddelay: ${status}`);
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function addRoute(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/routes', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...newRoute,
+          distanceKm: Number(newRoute.distanceKm),
+          estDurationMin: Number(newRoute.estDurationMin),
+          minPriceUsd: Number(newRoute.minPriceUsd),
+          maxPriceUsd: Number(newRoute.maxPriceUsd),
+        }),
+      });
+      setNewRoute({ originCity: '', destinationCity: '', pickupPoint: '', dropoffPoint: '', distanceKm: '200', estDurationMin: '240', minPriceUsd: '5', maxPriceUsd: '50' });
+      notify('Waddo cusub waa la daray!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function sendAdminSms(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/sms/send', {
+        method: 'POST',
+        body: JSON.stringify(manualSms),
+      });
+      setManualSms({ toPhone: '', message: '' });
+      notify('SMS-ka waa la diray!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function doOverrideRebook(e: React.FormEvent) {
+    e.preventDefault();
+    if (!overrideModal) return;
+    try {
+      await apiFetch(`/api/admin/tickets/${overrideModal.id}/override-rebook`, {
+        method: 'POST',
+        body: JSON.stringify({
+          newTripId: overrideForm.newTripId,
+          newSeatNumber: Number(overrideForm.newSeatNumber),
+          waivePenalty: overrideForm.waivePenalty,
+        }),
+      });
+      setOverrideModal(null);
+      notify('Tikidka si guul ah ayaa loogu wareejiyay gaariga cusub!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function saveTripEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tripEditModal) return;
+    try {
+      await apiFetch(`/api/admin/trips/${tripEditModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          priceUsd: Number(tripEditForm.priceUsd),
+          status: tripEditForm.status,
+          delayMinutes: Number(tripEditForm.delayMinutes),
+          termsText: tripEditForm.termsText,
+        }),
+      });
+      setTripEditModal(null);
+      notify('Safarka waa la cusbooneysiiyay!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  const groupedSettings = settings.reduce<Record<string, SettingRow[]>>((acc, s) => {
+    (acc[s.category] ??= []).push(s);
+    return acc;
+  }, {});
+
+  const categoryLabels: Record<string, string> = {
+    apps: 'Apps-ka Android & Link-yada Soo Dejinta (APK)',
+    rebooking: 'Xeerarka Badalaadda & Ganaaxa (default 20%)',
+    booking: 'Iibsiga Tikidka, Komishanka & Xamuulka',
+    payments: 'Nidaamka Lacag-bixinta Otomaatigga ah',
+    sms: 'Nidaamka SMS-ka',
+    terms: 'Shuruudaha Tikidka',
+    brand: 'Xogta CAFAAS & Xiriirka',
+    custom: 'Xeerar Gaar ah',
+  };
+
+  async function submitCreateUser(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      await apiFetch('/api/admin/users', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...createUserForm,
+          creditBalance: Number(createUserForm.creditBalance || 0),
+        }),
+      });
+      setCreateUserModal(false);
+      setCreateUserForm({ fullName: '', phone: '', email: '', password: '', role: 'passenger', creditBalance: '0' });
+      notify('Isticmaale cusub si guul ah ayaa loo abuuray!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function submitEditUser(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editUserModal) return;
+    try {
+      await apiFetch(`/api/admin/users/${editUserModal.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ...editUserForm,
+          creditBalance: Number(editUserForm.creditBalance || 0),
+        }),
+      });
+      setEditUserModal(null);
+      notify('Xogta isticmaalaha waa la cusbooneysiiyay!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function submitResetUserPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (!resetPwUser) return;
+    if (resetPwForm.newPassword.length < 6) {
+      notify('Furaha cusub waa inuu ugu yaraan 6 xaraf noqdaa.', true);
+      return;
+    }
+    if (resetPwForm.newPassword !== resetPwForm.confirmPassword) {
+      notify('Labada furaha isma laha.', true);
+      return;
+    }
+    try {
+      await apiFetch(`/api/admin/users/${resetPwUser.id}/reset-password`, {
+        method: 'POST',
+        body: JSON.stringify({
+          newPassword: resetPwForm.newPassword,
+          notifySms: resetPwForm.notifySms,
+        }),
+      });
+      setResetPwUser(null);
+      setResetPwForm({ newPassword: '', confirmPassword: '', notifySms: false });
+      notify('Furaha sirta ah ee isticmaalaha si guul ah ayaa loo beddelay!');
+      loadAll();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function saveAdminProfile(e: React.FormEvent) {
+    e.preventDefault();
+    try {
+      const updated = await apiFetch<{ id: string; fullName: string; phone: string; email?: string | null }>('/api/auth/me', {
+        method: 'PATCH',
+        body: JSON.stringify(profileForm),
+      });
+      setAdminProfile(updated);
+      notify('Xogta akoonkaaga admin-ka waa la kaydiyay!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  async function changeAdminOwnPassword(e: React.FormEvent) {
+    e.preventDefault();
+    if (adminPwForm.newPassword.length < 6) {
+      notify('Furaha cusub waa inuu ugu yaraan 6 xaraf noqdaa.', true);
+      return;
+    }
+    if (adminPwForm.newPassword !== adminPwForm.confirmPassword) {
+      notify('Labada furaha cusub isma laha.', true);
+      return;
+    }
+    try {
+      const r = await apiFetch<{ message?: string }>('/api/auth/change-password', {
+        method: 'POST',
+        body: JSON.stringify({
+          currentPassword: adminPwForm.currentPassword,
+          newPassword: adminPwForm.newPassword,
+        }),
+      });
+      setAdminPwForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
+      notify(r.message ?? 'Furahaaga sirta ah waa la beddelay!');
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Khalad', true);
+    }
+  }
+
+  return (
+    <div className="app-shell">
+      <aside className="sidebar">
+        <div className="sidebar-brand">
+          <img src="/brand/cafaas_icon.jpg" alt="CAFAAS" />
+          <div>
+            <h1>CAFAAS</h1>
+            <span>Admin Control Center</span>
+          </div>
+        </div>
+
+        {navItems.map((item) => (
+          <button
+            key={item.id}
+            className={`nav-btn ${tab === item.id ? 'active' : ''}`}
+            onClick={() => setTab(item.id)}
+          >
+            <span>{item.label}</span>
+            {item.badge ? <span className="nav-badge">{item.badge}</span> : null}
+          </button>
+        ))}
+
+        <div className="sidebar-footer">
+          <a className="nav-btn" href="/" target="_blank" rel="noopener noreferrer" style={{ textDecoration: 'none' }}>
+            ⬇ Bogga Soo Dejinta (APKs)
+          </a>
+          <button className="nav-btn" onClick={loadAll}>
+            ↻ Cusbooneysii Xogta
+          </button>
+          <button className="nav-btn" onClick={logout}>
+            Ka bax (Logout)
+          </button>
+        </div>
+      </aside>
+
+      <main className="main-area">
+        <div className="topbar">
+          <div>
+            <h2>{navItems.find((n) => n.id === tab)?.label}</h2>
+            <p>Awoodda buuxda ee maamulka CAFAAS — beddel qiimaha, ganaaxa, darawalada, iyo xeerarka oo dhan.</p>
+          </div>
+          <div className="actions-row">
+            <button
+              className="btn btn-outline"
+              onClick={async () => {
+                const r = await apiFetch<{ remindersSent: number; releasedLocks: number }>('/api/admin/sms/run-reminders', { method: 'POST' });
+                notify(`Xasuusin la diray: ${r.remindersSent} | Kuraas la furay: ${r.releasedLocks}`);
+                loadAll();
+              }}
+            >
+              Dir Xasuusinta Safarada
+            </button>
+            <button className="btn btn-primary" onClick={loadAll}>
+              Cusbooneysii
+            </button>
+          </div>
+        </div>
+
+        {loadError && (
+          <div style={{ background: '#fee2e2', border: '1px solid #fecaca', color: '#991b1b', padding: '12px 16px', borderRadius: 12, marginBottom: 18, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+            <span><strong>Khalad Xogta ah:</strong> {loadError}</span>
+            <button className="btn btn-danger btn-sm" onClick={loadAll}>Isku day mar kale</button>
+          </div>
+        )}
+
+        {tab === 'overview' && (
+          <>
+            <div className="policy-banner">
+              <div className="policy-pill">
+                Ganaaxa Daahitaanka
+                <strong>{String(policy.noShowPenaltyPercent ?? 20)}%</strong>
+              </div>
+              <div className="policy-pill">
+                Badalaadda Hore (Add-on)
+                <strong>
+                  {policy.addonEnabled
+                    ? policy.addonFeeType === 'percent'
+                      ? `${policy.addonFeeValue}%`
+                      : fmtMoney(policy.addonFeeValue)
+                    : 'Xiran'}
+                </strong>
+              </div>
+              <div className="policy-pill">
+                Komishanka CAFAAS
+                <strong>{String(policy.commissionPercent ?? 10)}%</strong>
+              </div>
+              <div className="policy-pill">
+                Lacag-bixinta / SMS
+                <strong>
+                  {String(policy.paymentMode ?? 'sandbox').toUpperCase()} / {String(policy.smsMode ?? 'sandbox').toUpperCase()}
+                </strong>
+              </div>
+              <button className="btn btn-accent" onClick={() => setTab('settings')}>
+                Beddel Xeerarka
+              </button>
+            </div>
+
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <div className="kpi-label">Dakhliga Guud</div>
+                <div className="kpi-value">{fmtMoney(metrics.totalRevenueUsd)}</div>
+                <div className="kpi-sub">Lacag-bixinno guuleystay</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Dakhliga Badalaadda Hore</div>
+                <div className="kpi-value">{fmtMoney(metrics.addonRevenueUsd)}</div>
+                <div className="kpi-sub">Tikidyada caymiska leh</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Ganaaxa la Ururiyay</div>
+                <div className="kpi-value">{fmtMoney(metrics.penaltyCollectedUsd)}</div>
+                <div className="kpi-sub">Gaari ka tagid bilaa add-on</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Tikidyada la Xaqiijiyay</div>
+                <div className="kpi-value">{String(metrics.confirmedTickets ?? 0)}</div>
+                <div className="kpi-sub">Beddel u baahan: {String(metrics.rebookEligibleTickets ?? 0)}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Darawalada Sugaya Ansixin</div>
+                <div className="kpi-value">{String(metrics.pendingDrivers ?? 0)}</div>
+                <div className="kpi-sub">La ansixiyay: {String(metrics.approvedDrivers ?? 0)}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Safarada Shaqeynaya</div>
+                <div className="kpi-value">{String(metrics.activeTrips ?? 0)}</div>
+                <div className="kpi-sub">Waddooyinka firfircoon: {routes.length}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">SMS-yada la Diray</div>
+                <div className="kpi-value">{String(metrics.totalSmsSent ?? 0)}</div>
+                <div className="kpi-sub">Fariimo furan: {String(metrics.openContactMessages ?? 0)}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">Isticmaalayaasha</div>
+                <div className="kpi-value">{String(metrics.totalUsers ?? 0)}</div>
+                <div className="kpi-sub">Shacab: {String(metrics.totalPassengers ?? 0)}</div>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'settings' && (
+          <div className="panel">
+            <div className="panel-head">
+              <h3>Dhammaan Xeerarka & Qiimayaasha Nidaamka CAFAAS ({settings.length})</h3>
+              <button className="btn btn-primary" onClick={saveAllSettings}>
+                Kaydi Isbeddelada oo Dhan
+              </button>
+            </div>
+            {settings.length === 0 && (
+              <div style={{ padding: 24, background: '#fef3c7', borderRadius: 14, color: '#78350f', marginBottom: 18 }}>
+                <strong>Xeerar lama helin wali.</strong> Hubi in database-ka si sax ah loo import-gareeyay ama taabo badhanka hoose si aad mar kale u soo dejiso.
+                <div style={{ marginTop: 12 }}>
+                  <button className="btn btn-primary btn-sm" onClick={loadAll}>Dib u Soo Deji Xeerarka</button>
+                </div>
+              </div>
+            )}
+            {Object.entries(groupedSettings).map(([cat, rows]) => (
+              <div key={cat} style={{ marginBottom: 24 }}>
+                <h4 style={{ margin: '0 0 12px', color: '#064e3b', borderBottom: '1px solid #e2e8f0', paddingBottom: 6 }}>
+                  {categoryLabels[cat] ?? cat}
+                </h4>
+                <div className="settings-grid">
+                  {rows.map((s) => (
+                    <div className="field" key={s.key}>
+                      <label>
+                        {s.label_so} <code style={{ fontSize: 11, color: '#64748b' }}>({s.key})</code>
+                      </label>
+                      {s.key === 'default_ticket_terms' || s.key === 'driver_onboarding_message' ? (
+                        <textarea
+                          rows={5}
+                          value={settingDraft[s.key] ?? ''}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        />
+                      ) : s.value_type === 'boolean' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'true'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="true">Haa (Furan)</option>
+                          <option value="false">Maya (Xiran)</option>
+                        </select>
+                      ) : (
+                        <input
+                          type={s.value_type === 'number' ? 'number' : 'text'}
+                          step="any"
+                          value={settingDraft[s.key] ?? ''}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        />
+                      )}
+                      {s.description_so && <small>{s.description_so}</small>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <button className="btn btn-primary" onClick={saveAllSettings}>
+              Kaydi Isbeddelada oo Dhan
+            </button>
+          </div>
+        )}
+
+        {tab === 'drivers' && (
+          <div className="panel">
+            <div className="panel-head">
+              <h3>Darawalada & Codsiyada Ku-biirista ({drivers.length})</h3>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Darawalka</th>
+                    <th>Magaalo / Laysin</th>
+                    <th>Gaadiid / Safarro</th>
+                    <th>Qiimeyn / Dakhli</th>
+                    <th>Xaaladda</th>
+                    <th>Ficil</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {drivers.map((d) => (
+                    <tr key={String(d.id)}>
+                      <td>
+                        <strong>{String(d.full_name)}</strong>
+                        <div style={{ fontSize: 12, color: '#64748b' }}>{String(d.phone)}</div>
+                        {d.contact_message ? <div style={{ fontSize: 12, marginTop: 4 }}>{String(d.contact_message)}</div> : null}
+                      </td>
+                      <td>
+                        {String(d.city ?? '—')}
+                        <div style={{ fontSize: 12, color: '#64748b' }}>ID: {String(d.national_id ?? '—')} | DL: {String(d.license_no ?? '—')}</div>
+                      </td>
+                      <td>
+                        {String(d.vehicle_count ?? 0)} gaari / {String(d.trip_count ?? 0)} safar
+                      </td>
+                      <td>
+                        ★ {Number(d.rating_avg ?? 5).toFixed(1)} | {fmtMoney(d.earnings_balance)}
+                      </td>
+                      <td>{statusBadge(String(d.status))}</td>
+                      <td>
+                        <div className="actions-row">
+                          <button className="btn btn-primary btn-sm" onClick={() => updateDriverStatus(String(d.id), 'approved')}>
+                            Ansixi
+                          </button>
+                          <button className="btn btn-danger btn-sm" onClick={() => updateDriverStatus(String(d.id), 'rejected')}>
+                            Diid
+                          </button>
+                          <button className="btn btn-outline btn-sm" onClick={() => updateDriverStatus(String(d.id), 'suspended')}>
+                            Haki
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'routes' && (
+          <>
+            <form className="panel" onSubmit={addRoute}>
+              <div className="panel-head">
+                <h3>Ku Dar Waddo Cusub</h3>
+              </div>
+              <div className="form-row">
+                <div className="field"><label>Magaalada Laga Baxayo</label><input required value={newRoute.originCity} onChange={(e) => setNewRoute({ ...newRoute, originCity: e.target.value })} placeholder="Muqdisho" /></div>
+                <div className="field"><label>Magaalada Loo Socdo</label><input required value={newRoute.destinationCity} onChange={(e) => setNewRoute({ ...newRoute, destinationCity: e.target.value })} placeholder="Kismaayo" /></div>
+                <div className="field"><label>Boosteejada Bixitaanka</label><input required value={newRoute.pickupPoint} onChange={(e) => setNewRoute({ ...newRoute, pickupPoint: e.target.value })} placeholder="KM4 / Ex-Control" /></div>
+                <div className="field"><label>Boosteejada Gaarista</label><input required value={newRoute.dropoffPoint} onChange={(e) => setNewRoute({ ...newRoute, dropoffPoint: e.target.value })} placeholder="Boosteejada Dhexe" /></div>
+              </div>
+              <div className="form-row">
+                <div className="field"><label>Masaafada (KM)</label><input type="number" value={newRoute.distanceKm} onChange={(e) => setNewRoute({ ...newRoute, distanceKm: e.target.value })} /></div>
+                <div className="field"><label>Waqtiga (Daqiiqado)</label><input type="number" value={newRoute.estDurationMin} onChange={(e) => setNewRoute({ ...newRoute, estDurationMin: e.target.value })} /></div>
+                <div className="field"><label>Qiimaha Ugu Yar ($)</label><input type="number" step="any" value={newRoute.minPriceUsd} onChange={(e) => setNewRoute({ ...newRoute, minPriceUsd: e.target.value })} /></div>
+                <div className="field"><label>Qiimaha Ugu Badan ($)</label><input type="number" step="any" value={newRoute.maxPriceUsd} onChange={(e) => setNewRoute({ ...newRoute, maxPriceUsd: e.target.value })} /></div>
+              </div>
+              <button className="btn btn-primary" type="submit">Ku Dar Waddada</button>
+            </form>
+
+            <div className="panel">
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr><th>Waddada</th><th>Goobaha</th><th>Qiimaha Xadka</th><th>Xaalad</th><th>Ficil</th></tr>
+                  </thead>
+                  <tbody>
+                    {routes.map((r) => (
+                      <tr key={String(r.id)}>
+                        <td><strong>{String(r.origin_city)} → {String(r.destination_city)}</strong></td>
+                        <td>{String(r.pickup_point)} → {String(r.dropoff_point)}</td>
+                        <td>{fmtMoney(r.min_price_usd)} – {fmtMoney(r.max_price_usd)}</td>
+                        <td>{r.is_active ? statusBadge('APPROVED') : statusBadge('SUSPENDED')}</td>
+                        <td>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/routes/${r.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ isActive: !r.is_active }),
+                              });
+                              notify('Waddada waa la beddelay');
+                              loadAll();
+                            }}
+                          >
+                            {r.is_active ? 'Xir' : 'Fur'}
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'trips' && (
+          <div className="panel">
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>Safar</th><th>Darawal / Gaari</th><th>Bixitaan</th><th>Qiime</th><th>Kuraas</th><th>Xaalad</th><th>Ficil</th></tr>
+                </thead>
+                <tbody>
+                  {trips.map((tr) => (
+                    <tr key={String(tr.id)}>
+                      <td><strong>{String(tr.origin_city)} → {String(tr.destination_city)}</strong></td>
+                      <td>{String(tr.driver_name)}<div style={{ fontSize: 12, color: '#64748b' }}>{String(tr.make_model)} ({String(tr.plate_number)})</div></td>
+                      <td>{fmtDate(tr.departure_at)}</td>
+                      <td>{fmtMoney(tr.price_usd)}</td>
+                      <td>{String(tr.booked_seats)} / {String(tr.total_seats)}</td>
+                      <td>{statusBadge(String(tr.status))}</td>
+                      <td>
+                        <div className="actions-row">
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setTripEditModal(tr);
+                              setTripEditForm({
+                                priceUsd: String(tr.price_usd),
+                                status: String(tr.status),
+                                delayMinutes: String(tr.delay_minutes ?? 0),
+                                termsText: String(tr.terms_text ?? ''),
+                              });
+                            }}
+                          >
+                            Wax ka beddel
+                          </button>
+                          <button
+                            className="btn btn-accent btn-sm"
+                            onClick={async () => {
+                              const r = await apiFetch<{ missedCount: number }>(`/api/trips/${tr.id}/close-boarding`, { method: 'POST' });
+                              notify(`Bixitaanka waa la xiray. Rakaab maqan: ${r.missedCount}`);
+                              loadAll();
+                            }}
+                          >
+                            Xir Brixitaanka
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={async () => {
+                              if (!window.confirm('Ma hubtaa inaad baajiso safarkan (Khalad Darawal — 0% ganaax)?')) return;
+                              await apiFetch(`/api/trips/${tr.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Admin cancelled' }) });
+                              notify('Safarka waa la baajiyay (0% ganaax).');
+                              loadAll();
+                            }}
+                          >
+                            Baaji
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'tickets' && (
+          <div className="panel">
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr><th>PNR</th><th>Rakaab</th><th>Safar / Kursi</th><th>Badalaad Hore</th><th>Qiime / Ganaax</th><th>Xaalad</th><th>Ficil</th></tr>
+                </thead>
+                <tbody>
+                  {tickets.map((tk) => (
+                    <tr key={String(tk.id)}>
+                      <td><strong>{String(tk.pnr_code)}</strong></td>
+                      <td>{String(tk.passenger_name)}<div style={{ fontSize: 12, color: '#64748b' }}>{String(tk.passenger_phone)}</div></td>
+                      <td>{String(tk.origin_city)} → {String(tk.destination_city)}<div style={{ fontSize: 12, color: '#64748b' }}>Kursi #{String(tk.seat_number)} • {String(tk.plate_number)}</div></td>
+                      <td>{tk.rebooking_addon_selected ? <span className="badge badge-green">HAA (0%)</span> : <span className="badge badge-gray">MAYA</span>}</td>
+                      <td>{fmtMoney(tk.total_price_usd)}<div style={{ fontSize: 12, color: '#991b1b' }}>Ganaax: {fmtMoney(tk.penalty_applied_usd)}</div></td>
+                      <td>{statusBadge(String(tk.status))}</td>
+                      <td>
+                        <div className="actions-row">
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/tickets/${tk.id}/mark-no-show`, { method: 'POST' });
+                              notify('Waxaa loo calaamadeeyay gaari ka tagid + SMS waa la diray.');
+                              loadAll();
+                            }}
+                          >
+                            No-Show
+                          </button>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setOverrideModal(tk);
+                              setOverrideForm({ newTripId: String(trips[0]?.id ?? ''), newSeatNumber: '1', waivePenalty: true });
+                            }}
+                          >
+                            Beddel Gaari
+                          </button>
+                          <button
+                            className="btn btn-danger btn-sm"
+                            onClick={async () => {
+                              if (!window.confirm('Lacagta ma loogu celiyaa jeebka rakaabka?')) return;
+                              await apiFetch(`/api/admin/tickets/${tk.id}/refund`, { method: 'POST' });
+                              notify('Lacagta waa loo celiyay jeebka rakaabka.');
+                              loadAll();
+                            }}
+                          >
+                            Refund
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'users' && (
+          <div className="panel">
+            <div className="panel-head">
+              <h3>Maamulka Isticmaalayaasha ({users.length})</h3>
+              <button className="btn btn-primary" onClick={() => setCreateUserModal(true)}>
+                + Abuur Isticmaale Cusub
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Magaca / Email</th><th>Taleefan</th><th>Doorka</th><th>Credit Wallet</th><th>Xaalad</th><th>Ficil</th></tr></thead>
+                <tbody>
+                  {users.map((u) => (
+                    <tr key={String(u.id)}>
+                      <td>
+                        <strong>{String(u.full_name)}</strong>
+                        {u.email ? <div style={{ fontSize: 12, color: '#64748b' }}>{String(u.email)}</div> : null}
+                      </td>
+                      <td>{String(u.phone)}</td>
+                      <td><span className="badge badge-blue">{String(u.role)}</span></td>
+                      <td>{fmtMoney(u.credit_balance)}</td>
+                      <td>{u.is_active ? statusBadge('APPROVED') : statusBadge('SUSPENDED')}</td>
+                      <td>
+                        <div className="actions-row">
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() => {
+                              setResetPwUser(u);
+                              setResetPwForm({ newPassword: '', confirmPassword: '', notifySms: false });
+                            }}
+                          >
+                            Beddel Password
+                          </button>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={() => {
+                              setEditUserModal(u);
+                              setEditUserForm({
+                                fullName: String(u.full_name ?? ''),
+                                phone: String(u.phone ?? ''),
+                                email: String(u.email ?? ''),
+                                role: String(u.role ?? 'passenger'),
+                                creditBalance: String(u.credit_balance ?? 0),
+                                isActive: Boolean(u.is_active),
+                              });
+                            }}
+                          >
+                            Wax ka beddel
+                          </button>
+                          <button
+                            className="btn btn-outline btn-sm"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/users/${u.id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ isActive: !u.is_active }),
+                              });
+                              notify('Xaaladda isticmaalaha waa la beddelay');
+                              loadAll();
+                            }}
+                          >
+                            {u.is_active ? 'Xir' : 'Fur'}
+                          </button>
+                          {adminProfile?.id !== String(u.id) && (
+                            <button
+                              className="btn btn-danger btn-sm"
+                              onClick={async () => {
+                                if (!window.confirm(`Ma hubtaa inaad tirtirto ${String(u.full_name)}?`)) return;
+                                try {
+                                  const res = await apiFetch<{ message?: string }>(`/api/admin/users/${u.id}`, { method: 'DELETE' });
+                                  notify(res.message ?? 'Isticmaalaha waa la tirtiray.');
+                                  loadAll();
+                                } catch (err) {
+                                  notify(err instanceof Error ? err.message : 'Khalad', true);
+                                }
+                              }}
+                            >
+                              Tirtir
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'payments' && (
+          <div className="panel">
+            <div className="panel-head">
+              <h3>Lacag-bixinta Otomaatigga ah & USSD PIN Logs</h3>
+              <button className="btn btn-outline btn-sm" onClick={() => setTab('settings')}>
+                Beddel Lambarka / Koodka USSD
+              </button>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Ref</th><th>PNR</th><th>Rakaab</th><th>Adeegga / USSD</th><th>Lambarka</th><th>Lacagta</th><th>Xaalad</th><th>Ficil</th></tr></thead>
+                <tbody>
+                  {payments.map((p) => (
+                    <tr key={String(p.id)}>
+                      <td><code>{String(p.external_ref)}</code><div style={{ fontSize: 11, color: '#64748b' }}>{fmtDate(p.created_at)}</div></td>
+                      <td><strong>{String(p.pnr_code)}</strong></td>
+                      <td>{String(p.passenger_name)}</td>
+                      <td>
+                        <span className="badge badge-blue">{String(p.provider)}</span>
+                        {p.ussd_code ? <div style={{ fontSize: 11.5, marginTop: 4 }}><code>{String(p.ussd_code)}</code></div> : null}
+                      </td>
+                      <td>{String(p.phone_number)}</td>
+                      <td><strong>{fmtMoney(p.amount_usd)}</strong></td>
+                      <td>{statusBadge(String(p.status))}</td>
+                      <td>
+                        {String(p.status) === 'PENDING' ? (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={async () => {
+                              await apiFetch(`/api/admin/payments/${p.id}/approve`, { method: 'POST' });
+                              notify('Lacagta waa la xaqiijiyay — QR & SMS waa la diray!');
+                              loadAll();
+                            }}
+                          >
+                            Xaqiiji
+                          </button>
+                        ) : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'sms' && (
+          <>
+            <form className="panel" onSubmit={sendAdminSms}>
+              <div className="panel-head"><h3>Dir SMS Gacanta ah (Manual SMS)</h3></div>
+              <div className="form-row">
+                <div className="field"><label>Lambarka Taleefanka</label><input required value={manualSms.toPhone} onChange={(e) => setManualSms({ ...manualSms, toPhone: e.target.value })} placeholder="+252615..." /></div>
+                <div className="field"><label>Fariinta SMS-ka</label><input required value={manualSms.message} onChange={(e) => setManualSms({ ...manualSms, message: e.target.value })} placeholder="Fariin muhiim ah oo ka socota CAFAAS..." /></div>
+              </div>
+              <button className="btn btn-primary" type="submit">Dir SMS</button>
+            </form>
+            <div className="panel">
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>Lambarka</th><th>Template</th><th>Fariinta</th><th>Mode</th><th>Xaalad</th><th>Waqtiga</th></tr></thead>
+                  <tbody>
+                    {smsLogs.map((s) => (
+                      <tr key={String(s.id)}>
+                        <td><strong>{String(s.to_phone)}</strong></td>
+                        <td><span className="badge badge-gray">{String(s.template)}</span></td>
+                        <td style={{ maxWidth: 460 }}>{String(s.message)}</td>
+                        <td>{String(s.provider_mode)}</td>
+                        <td>{statusBadge(String(s.status))}</td>
+                        <td>{fmtDate(s.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'messages' && (
+          <div className="panel">
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Diraha</th><th>Mawduuca</th><th>Fariinta</th><th>Jawaabta Maamulka</th><th>Xaalad</th><th>Ficil</th></tr></thead>
+                <tbody>
+                  {messages.map((m) => (
+                    <tr key={String(m.id)}>
+                      <td><strong>{String(m.sender_name)}</strong><div style={{ fontSize: 12, color: '#64748b' }}>{String(m.sender_phone)}</div></td>
+                      <td>{String(m.subject)}</td>
+                      <td>{String(m.message)}</td>
+                      <td>{String(m.admin_reply ?? '—')}</td>
+                      <td>{statusBadge(String(m.status))}</td>
+                      <td>
+                        <button
+                          className="btn btn-primary btn-sm"
+                          onClick={async () => {
+                            const reply = window.prompt('Qor jawaabta SMS ahaan loogu dirayo:');
+                            if (!reply) return;
+                            await apiFetch(`/api/admin/contact-messages/${m.id}`, {
+                              method: 'PATCH',
+                              body: JSON.stringify({ adminReply: reply, status: 'replied' }),
+                            });
+                            notify('Jawaabta SMS waa la diray!');
+                            loadAll();
+                          }}
+                        >
+                          U jawaab
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'rebookings' && (
+          <div className="panel">
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Rakaab</th><th>PNR Hore → Cusub</th><th>Sabab</th><th>Badalaad Hore</th><th>Ganaax</th><th>Credit</th><th>Farqi la bixiyay</th></tr></thead>
+                <tbody>
+                  {rebookLogs.map((r) => (
+                    <tr key={String(r.id)}>
+                      <td>{String(r.passenger_name ?? '—')}</td>
+                      <td><strong>{String(r.old_pnr)} → {String(r.new_pnr)}</strong></td>
+                      <td>{String(r.reason)}</td>
+                      <td>{r.addon_was_selected ? statusBadge('APPROVED') : statusBadge('GRAY')}</td>
+                      <td>{String(r.penalty_percent)}% ({fmtMoney(r.penalty_usd)})</td>
+                      <td>{fmtMoney(r.credit_granted_usd)}</td>
+                      <td>{fmtMoney(r.extra_paid_usd)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'audit' && (
+          <div className="panel">
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Waqtiga</th><th>Doorka</th><th>Ficilka</th><th>Nooca / ID</th><th>Faahfaahin</th></tr></thead>
+                <tbody>
+                  {auditLogs.map((a) => (
+                    <tr key={String(a.id)}>
+                      <td>{fmtDate(a.created_at)}</td>
+                      <td><span className="badge badge-blue">{String(a.actor_role ?? 'system')}</span></td>
+                      <td><strong>{String(a.action)}</strong></td>
+                      <td>{String(a.entity_type)}</td>
+                      <td style={{ maxWidth: 380, fontSize: 12 }}><code>{String(a.details_json)}</code></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
+        {tab === 'myaccount' && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20 }}>
+            <form className="panel" onSubmit={saveAdminProfile}>
+              <div className="panel-head"><h3>Xogta Akoonka Admin-ka</h3></div>
+              <div className="field">
+                <label>Lambarka Taleefanka</label>
+                <input value={adminProfile?.phone ?? loginPhone} disabled />
+              </div>
+              <div className="field">
+                <label>Magacaaga oo Buuxa</label>
+                <input required value={profileForm.fullName} onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Email</label>
+                <input type="email" value={profileForm.email} onChange={(e) => setProfileForm({ ...profileForm, email: e.target.value })} placeholder="admin@cafaas.so" />
+              </div>
+              <button className="btn btn-primary" type="submit">Kaydi Xogta Profile-ka</button>
+            </form>
+
+            <form className="panel" onSubmit={changeAdminOwnPassword}>
+              <div className="panel-head"><h3>Beddel Furahaaga Sirta ah (Admin Password)</h3></div>
+              <div className="field">
+                <label>Furaha Sirta ah ee Hadda</label>
+                <input type="password" required value={adminPwForm.currentPassword} onChange={(e) => setAdminPwForm({ ...adminPwForm, currentPassword: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Furaha Cusub (min 6 xaraf)</label>
+                <input type="password" required minLength={6} value={adminPwForm.newPassword} onChange={(e) => setAdminPwForm({ ...adminPwForm, newPassword: e.target.value })} />
+              </div>
+              <div className="field">
+                <label>Xaqiiji Furaha Cusub</label>
+                <input type="password" required minLength={6} value={adminPwForm.confirmPassword} onChange={(e) => setAdminPwForm({ ...adminPwForm, confirmPassword: e.target.value })} />
+              </div>
+              <button className="btn btn-primary" type="submit">Beddel Password-kayga</button>
+            </form>
+          </div>
+        )}
+      </main>
+
+      {overrideModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={doOverrideRebook}>
+            <h3>Beddel Tikidka: {String(overrideModal.pnr_code)}</h3>
+            <div className="field">
+              <label>Dooro Safarka / Gaariga Cusub</label>
+              <select
+                required
+                value={overrideForm.newTripId}
+                onChange={(e) => setOverrideForm({ ...overrideForm, newTripId: e.target.value })}
+              >
+                {trips.map((tr) => (
+                  <option key={String(tr.id)} value={String(tr.id)}>
+                    {String(tr.origin_city)} → {String(tr.destination_city)} | {String(tr.plate_number)} | {fmtMoney(tr.price_usd)} | {fmtDate(tr.departure_at)}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="field">
+              <label>Lambarka Kursiga Cusub</label>
+              <input
+                type="number"
+                min={1}
+                value={overrideForm.newSeatNumber}
+                onChange={(e) => setOverrideForm({ ...overrideForm, newSeatNumber: e.target.value })}
+              />
+            </div>
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input
+                  type="checkbox"
+                  style={{ width: 'auto' }}
+                  checked={overrideForm.waivePenalty}
+                  onChange={(e) => setOverrideForm({ ...overrideForm, waivePenalty: e.target.checked })}
+                />
+                Ka dhaaf ganaaxa (0% penalty override)
+              </label>
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setOverrideModal(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Xaqiiji Beddelaadda</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {tripEditModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={saveTripEdit}>
+            <h3>Wax ka beddel Safarka</h3>
+            <div className="field">
+              <label>Qiimaha ($)</label>
+              <input type="number" step="any" value={tripEditForm.priceUsd} onChange={(e) => setTripEditForm({ ...tripEditForm, priceUsd: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Xaaladda</label>
+              <select value={tripEditForm.status} onChange={(e) => setTripEditForm({ ...tripEditForm, status: e.target.value })}>
+                <option value="scheduled">scheduled</option>
+                <option value="boarding">boarding</option>
+                <option value="delayed">delayed</option>
+                <option value="departed">departed</option>
+                <option value="completed">completed</option>
+                <option value="cancelled">cancelled</option>
+              </select>
+            </div>
+            <div className="field">
+              <label>Daahitaan (Daqiiqado)</label>
+              <input type="number" value={tripEditForm.delayMinutes} onChange={(e) => setTripEditForm({ ...tripEditForm, delayMinutes: e.target.value })} />
+            </div>
+            <div className="field">
+              <label>Shuruudaha Safarkan</label>
+              <textarea rows={4} value={tripEditForm.termsText} onChange={(e) => setTripEditForm({ ...tripEditForm, termsText: e.target.value })} />
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setTripEditModal(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Kaydi</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {createUserModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitCreateUser}>
+            <h3>Abuur Isticmaale Cusub</h3>
+            <div className="field"><label>Magaca oo Buuxa</label><input required value={createUserForm.fullName} onChange={(e) => setCreateUserForm({ ...createUserForm, fullName: e.target.value })} /></div>
+            <div className="field"><label>Taleefanka (+252...)</label><input required value={createUserForm.phone} onChange={(e) => setCreateUserForm({ ...createUserForm, phone: e.target.value })} /></div>
+            <div className="field"><label>Email (Ikhtiyaari)</label><input type="email" value={createUserForm.email} onChange={(e) => setCreateUserForm({ ...createUserForm, email: e.target.value })} /></div>
+            <div className="field"><label>Doorka (Role)</label>
+              <select value={createUserForm.role} onChange={(e) => setCreateUserForm({ ...createUserForm, role: e.target.value })}>
+                <option value="passenger">passenger (Rakaab)</option>
+                <option value="driver">driver (Darawal)</option>
+                <option value="admin">admin (Maamule)</option>
+              </select>
+            </div>
+            <div className="field"><label>Credit Wallet ($)</label><input type="number" step="any" value={createUserForm.creditBalance} onChange={(e) => setCreateUserForm({ ...createUserForm, creditBalance: e.target.value })} /></div>
+            <div className="field"><label>Furaha Sirta ah (min 6 xaraf)</label><input type="password" required minLength={6} value={createUserForm.password} onChange={(e) => setCreateUserForm({ ...createUserForm, password: e.target.value })} /></div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setCreateUserModal(false)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Abuur Isticmaalaha</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {editUserModal && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitEditUser}>
+            <h3>Wax ka beddel: {String(editUserModal.full_name)}</h3>
+            <div className="field"><label>Magaca</label><input required value={editUserForm.fullName} onChange={(e) => setEditUserForm({ ...editUserForm, fullName: e.target.value })} /></div>
+            <div className="field"><label>Taleefanka</label><input required value={editUserForm.phone} onChange={(e) => setEditUserForm({ ...editUserForm, phone: e.target.value })} /></div>
+            <div className="field"><label>Email</label><input type="email" value={editUserForm.email} onChange={(e) => setEditUserForm({ ...editUserForm, email: e.target.value })} /></div>
+            <div className="field"><label>Doorka</label>
+              <select value={editUserForm.role} onChange={(e) => setEditUserForm({ ...editUserForm, role: e.target.value })}>
+                <option value="passenger">passenger</option>
+                <option value="driver">driver</option>
+                <option value="admin">admin</option>
+              </select>
+            </div>
+            <div className="field"><label>Credit Wallet ($)</label><input type="number" step="any" value={editUserForm.creditBalance} onChange={(e) => setEditUserForm({ ...editUserForm, creditBalance: e.target.value })} /></div>
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={editUserForm.isActive} onChange={(e) => setEditUserForm({ ...editUserForm, isActive: e.target.checked })} />
+                Akoonku wuu furan yahay (Active)
+              </label>
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setEditUserModal(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Kaydi</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {resetPwUser && (
+        <div className="modal-backdrop">
+          <form className="modal-card" onSubmit={submitResetUserPassword}>
+            <h3>Beddel Password: {String(resetPwUser.full_name)}</h3>
+            <p style={{ fontSize: 13, color: '#64748b', marginTop: 0 }}>{String(resetPwUser.phone)} ({String(resetPwUser.role)})</p>
+            <div className="field"><label>Furaha Sirta ah ee Cusub (min 6 xaraf)</label><input type="password" required minLength={6} value={resetPwForm.newPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, newPassword: e.target.value })} /></div>
+            <div className="field"><label>Xaqiiji Furaha Cusub</label><input type="password" required minLength={6} value={resetPwForm.confirmPassword} onChange={(e) => setResetPwForm({ ...resetPwForm, confirmPassword: e.target.value })} /></div>
+            <div className="field">
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <input type="checkbox" style={{ width: 'auto' }} checked={resetPwForm.notifySms} onChange={(e) => setResetPwForm({ ...resetPwForm, notifySms: e.target.checked })} />
+                U dir SMS ogeysiis ah isticmaalaha
+              </label>
+            </div>
+            <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <button type="button" className="btn btn-outline" onClick={() => setResetPwUser(null)}>Jooji</button>
+              <button type="submit" className="btn btn-primary">Beddel Password-ka</button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {toast && <div className={`toast ${toast.error ? 'error' : ''}`}>{toast.msg}</div>}
+    </div>
+  );
+}

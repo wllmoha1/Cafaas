@@ -1,0 +1,15 @@
+node_modules
+backend/node_modules
+admin-web/node_modules
+backend/dist
+backend/data
+admin-web/dist
+mobile
+apk
+cafaas-infinityfree-upload
+*.zip
+*.apk
+*.sqlite*
+.git
+.env
+.env.*
