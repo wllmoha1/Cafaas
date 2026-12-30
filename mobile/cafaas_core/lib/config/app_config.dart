@@ -2,7 +2,7 @@ class CafaasConfig {
   CafaasConfig._();
 
   /// Single official production server for CAFAAS.
-  static const String singleServerUrl = 'https://cafaas.page.gd';
+  static const String singleServerUrl = 'https://cafaas-api.onrender.com';
 
   /// Optional compile-time override for automated tests only.
   static const String _definedUrl = String.fromEnvironment('API_URL');

@@ -26,7 +26,7 @@ class ApiException implements Exception {
 class CafaasApiClient {
   static const _tokenKey = 'cafaas_jwt_token';
   static const _baseUrlKey = 'cafaas_base_url';
-  static const Duration requestTimeout = Duration(seconds: 20);
+  static const Duration requestTimeout = Duration(seconds: 45);
 
   String baseUrl;
   String? _token;
@@ -85,8 +85,7 @@ class CafaasApiClient {
   String _htmlChallengeMessage(http.Response res) {
     final lower = res.body.toLowerCase();
     if (lower.contains('aes.js') || lower.contains('__test')) {
-      return 'Server-ka cafaas.page.gd (InfinityFree Free) wuxuu ku xiran yahay ilaalin browser (aes.js) oo app-ka mobile-ka ka xanibaysa API-ga. '
-          'Si login-ku u shaqeeyo, cafaas.page.gd u rar hosting aan lahayn aes.js (InfinityFree Premium, Hostinger/Namecheap, ama VPS/Render).';
+      return 'Server-kan wuxuu ku xiran yahay ilaalin browser (aes.js) oo app-ka mobile-ka ka xanibaysa API-ga.';
     }
     return 'Server-ku ($baseUrl) wuxuu soo celiyay bog HTML ah halkii JSON laga sugayay (${res.statusCode}).';
   }

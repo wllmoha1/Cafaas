@@ -510,7 +510,7 @@ class _AuthScreenState extends State<AuthScreen> {
                       Icon(Icons.lock_rounded, size: 12, color: CafaasTheme.muted),
                       SizedBox(width: 5),
                       Text(
-                        'cafaas.page.gd',
+                        'cafaas-api.onrender.com',
                         style: TextStyle(fontSize: 11.5, color: CafaasTheme.muted, fontWeight: FontWeight.w600),
                       ),
                     ],
