@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback } from 'react';
-import { apiFetch, getToken, setToken } from './api';
+import { ApiError, apiFetch, getToken, setToken } from './api';
 
 type Tab =
   | 'overview'
@@ -161,10 +161,21 @@ export default function App() {
       setAuditLogs(data.auditLogs ?? []);
     } catch (err) {
       const m = err instanceof Error ? err.message : 'Khalad xiriirka ah';
+      const status = err instanceof ApiError ? err.status : 0;
+      const ml = m.toLowerCase();
       setLoadError(m);
-      if (m.toLowerCase().includes('token') || m.toLowerCase().includes('dhacay')) {
+      if (
+        status === 401 ||
+        status === 403 ||
+        ml.includes('token') ||
+        ml.includes('dhacay') ||
+        ml.includes('lama helin') ||
+        ml.includes('la xiray')
+      ) {
         setToken(null);
         setTokenState(null);
+        notify('Fadhigaagii wuu dhacay — fadlan mar kale soo gal.', true);
+        return;
       }
       notify(m, true);
     }

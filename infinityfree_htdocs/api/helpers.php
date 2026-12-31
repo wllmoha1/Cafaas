@@ -161,7 +161,8 @@ function require_auth(): array {
     $stmt = $db->prepare('SELECT id, role, phone, full_name, is_active FROM users WHERE id = ?');
     $stmt->execute([$payload['sub']]);
     $u = $stmt->fetch();
-    if (!$u || !$u['is_active']) json_response(['error' => 'Akoonkan waa la xiray ama lama helin.'], 403);
+    if (!$u) json_response(['error' => 'Fadhigaagu wuu dhacay ama akoonka lama helin. Fadlan mar kale soo gal.'], 401);
+    if (!$u['is_active']) json_response(['error' => 'Akoonkan waa la xiray.'], 403);
     $payload['role'] = $u['role'];
     return $payload;
 }

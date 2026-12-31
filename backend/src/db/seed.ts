@@ -1,5 +1,5 @@
 import { getDb } from './database.js';
-import { hashPassword, randomId } from '../utils/crypto.js';
+import { hashPassword } from '../utils/crypto.js';
 import { ensureDefaultSettings, getSettingString } from '../services/settings.js';
 
 export function seedDatabase(): void {
@@ -19,8 +19,8 @@ export function seedDatabase(): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, 'so', 1, ?, ?)`,
   );
 
-  // Admin account (documented dev seed password)
-  const adminId = randomId();
+  // Admin account (deterministic ID so sessions survive container restarts on Render Free)
+  const adminId = 'u-admin-001';
   insertUser.run(
     adminId,
     '+252610000001',
@@ -34,7 +34,7 @@ export function seedDatabase(): void {
   );
 
   // Passenger demo account
-  const passengerId = randomId();
+  const passengerId = 'u-pax-001';
   insertUser.run(
     passengerId,
     '+252615123456',
@@ -48,11 +48,11 @@ export function seedDatabase(): void {
   );
 
   // Drivers
-  const d1UserId = randomId();
-  const d2UserId = randomId();
-  const d3UserId = randomId();
-  const d4UserId = randomId();
-  const d5UserId = randomId();
+  const d1UserId = 'u-drv-001';
+  const d2UserId = 'u-drv-002';
+  const d3UserId = 'u-drv-003';
+  const d4UserId = 'u-drv-004';
+  const d5UserId = 'u-drv-005';
 
   insertUser.run(d1UserId, '+252615111222', 'Maxamed Cali Xasan', null, hashPassword('Driver2026!'), 'driver', 0, now, now);
   insertUser.run(d2UserId, '+252615333444', 'Axmed Cabdi Nuur', null, hashPassword('Driver2026!'), 'driver', 0, now, now);
@@ -65,11 +65,11 @@ export function seedDatabase(): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   );
 
-  const d1Id = randomId();
-  const d2Id = randomId();
-  const d3Id = randomId();
-  const d4Id = randomId();
-  const d5Id = randomId();
+  const d1Id = 'd-001';
+  const d2Id = 'd-002';
+  const d3Id = 'd-003';
+  const d4Id = 'd-004';
+  const d5Id = 'd-005';
 
   insertDriver.run(d1Id, d1UserId, 'approved', 'SO-ID-88412', 'DL-MOG-1029', 'Muqdisho', 7, 'Waxaan diyaar u ahay safarrada Muqdisho - Baydhabo.', 4.9, 148, 420.5, now, now, now);
   insertDriver.run(d2Id, d2UserId, 'approved', 'SO-ID-77103', 'DL-MOG-4431', 'Muqdisho', 10, 'Bas Coaster cusub oo AC leh.', 4.7, 210, 890.0, now, now, now);
@@ -83,10 +83,10 @@ export function seedDatabase(): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   );
 
-  const v1Id = randomId();
-  const v2Id = randomId();
-  const v3Id = randomId();
-  const v4Id = randomId();
+  const v1Id = 'v-001';
+  const v2Id = 'v-002';
+  const v3Id = 'v-003';
+  const v4Id = 'v-004';
 
   insertVehicle.run(v1Id, d1Id, 'SO-BN-4021', 'Hiace', 'Toyota Hiace Super GL', 'Caddaan', 14, JSON.stringify(['AC', 'Boorso 20KG', 'USB Charger', 'Biyo']), null, now);
   insertVehicle.run(v2Id, d2Id, 'SO-BN-8892', 'Bus', 'Toyota Coaster 2020', 'Caddaan & Buluug', 24, JSON.stringify(['AC', 'Boorso 25KG', 'Kuraas Raaxo', 'Biyo']), null, now);
@@ -99,12 +99,12 @@ export function seedDatabase(): void {
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
   );
 
-  const r1Id = randomId();
-  const r2Id = randomId();
-  const r3Id = randomId();
-  const r4Id = randomId();
-  const r5Id = randomId();
-  const r6Id = randomId();
+  const r1Id = 'r-001';
+  const r2Id = 'r-002';
+  const r3Id = 'r-003';
+  const r4Id = 'r-004';
+  const r5Id = 'r-005';
+  const r6Id = 'r-006';
 
   insertRoute.run(r1Id, 'Muqdisho', 'Baydhabo', 'Boosteejada KM4 / Ex-Control Afgooye', 'Boosteejada Dhexe ee Baydhabo', 245, 270, 8, 40, now);
   insertRoute.run(r2Id, 'Muqdisho', 'Baladweyne', 'Boosteejada Suuqa Xoolaha / Ex-Control', 'Boosteejada Xaawo Taako', 330, 360, 10, 50, now);
@@ -122,24 +122,24 @@ export function seedDatabase(): void {
   const hoursFromNow = (h: number) => new Date(Date.now() + h * 3600_000).toISOString();
 
   // Two Muqdisho -> Baydhabo trips so passengers can easily test switching to another vehicle!
-  insertTrip.run(randomId(), d1Id, v1Id, r1Id, hoursFromNow(5), hoursFromNow(9.5), 15.0, terms, 'Isu-imaatinka: Dukaanka Barwaaqo, Ex-Control Afgooye', now, now);
-  insertTrip.run(randomId(), d2Id, v2Id, r1Id, hoursFromNow(10), hoursFromNow(14.5), 12.0, terms, 'Isu-imaatinka: Boosteejada weyn ee KM4', now, now);
-  insertTrip.run(randomId(), d1Id, v1Id, r1Id, hoursFromNow(28), hoursFromNow(32.5), 15.0, terms, 'Isu-imaatinka: Ex-Control Afgooye subaxnimo', now, now);
+  insertTrip.run('t-001', d1Id, v1Id, r1Id, hoursFromNow(5), hoursFromNow(9.5), 15.0, terms, 'Isu-imaatinka: Dukaanka Barwaaqo, Ex-Control Afgooye', now, now);
+  insertTrip.run('t-002', d2Id, v2Id, r1Id, hoursFromNow(10), hoursFromNow(14.5), 12.0, terms, 'Isu-imaatinka: Boosteejada weyn ee KM4', now, now);
+  insertTrip.run('t-003', d1Id, v1Id, r1Id, hoursFromNow(28), hoursFromNow(32.5), 15.0, terms, 'Isu-imaatinka: Ex-Control Afgooye subaxnimo', now, now);
 
   // Other routes
-  insertTrip.run(randomId(), d2Id, v2Id, r2Id, hoursFromNow(8), hoursFromNow(14), 20.0, terms, 'Boosteejada Suuqa Xoolaha', now, now);
-  insertTrip.run(randomId(), d3Id, v3Id, r3Id, hoursFromNow(6), hoursFromNow(8.5), 10.0, terms, 'Xafiiska CAFAAS ee Hargeysa', now, now);
-  insertTrip.run(randomId(), d3Id, v3Id, r3Id, hoursFromNow(26), hoursFromNow(28.5), 10.0, terms, 'Xafiiska CAFAAS ee Hargeysa', now, now);
-  insertTrip.run(randomId(), d4Id, v4Id, r4Id, hoursFromNow(7), hoursFromNow(10.5), 18.0, terms, 'Xarunta Garowe Express', now, now);
-  insertTrip.run(randomId(), d1Id, v1Id, r5Id, hoursFromNow(48), hoursFromNow(52.5), 15.0, terms, 'Boosteejada Dhexe ee Baydhabo', now, now);
-  insertTrip.run(randomId(), d4Id, v4Id, r6Id, hoursFromNow(30), hoursFromNow(37), 25.0, terms, 'Boosteejada Dhexe ee Boosaaso', now, now);
+  insertTrip.run('t-004', d2Id, v2Id, r2Id, hoursFromNow(8), hoursFromNow(14), 20.0, terms, 'Boosteejada Suuqa Xoolaha', now, now);
+  insertTrip.run('t-005', d3Id, v3Id, r3Id, hoursFromNow(6), hoursFromNow(8.5), 10.0, terms, 'Xafiiska CAFAAS ee Hargeysa', now, now);
+  insertTrip.run('t-006', d3Id, v3Id, r3Id, hoursFromNow(26), hoursFromNow(28.5), 10.0, terms, 'Xafiiska CAFAAS ee Hargeysa', now, now);
+  insertTrip.run('t-007', d4Id, v4Id, r4Id, hoursFromNow(7), hoursFromNow(10.5), 18.0, terms, 'Xarunta Garowe Express', now, now);
+  insertTrip.run('t-008', d1Id, v1Id, r5Id, hoursFromNow(48), hoursFromNow(52.5), 15.0, terms, 'Boosteejada Dhexe ee Baydhabo', now, now);
+  insertTrip.run('t-009', d4Id, v4Id, r6Id, hoursFromNow(30), hoursFromNow(37), 25.0, terms, 'Boosteejada Dhexe ee Boosaaso', now, now);
 
   // Initial driver contact message for Admin inbox
   db.prepare(
     `INSERT INTO driver_contact_messages (id, user_id, driver_id, sender_name, sender_phone, subject, message, status, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)`,
   ).run(
-    randomId(),
+    'm-001',
     d5UserId,
     d5Id,
     'Xuseen Maxamuud Shire',

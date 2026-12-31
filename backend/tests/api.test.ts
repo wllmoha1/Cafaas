@@ -494,6 +494,7 @@ describe('CAFAAS API End-to-End', () => {
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(boot.status, 200);
+    assert.equal((boot.data.me as { id: string }).id, 'u-admin-001');
     assert.ok(Array.isArray(boot.data.settings) && (boot.data.settings as unknown[]).length > 10);
 
     const cfg = await api('/api/config');
@@ -535,11 +536,18 @@ describe('CAFAAS API End-to-End', () => {
     assert.equal(okNew.status, 200);
 
     // Admin deletes the temp user
+    const deletedToken = String(okNew.data.token);
     const del = await api(`/api/admin/users/${uid}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${adminToken}` },
     });
     assert.equal(del.status, 200);
+
+    // Deleted user's stale JWT returns 401 so clients auto-logout cleanly
+    const staleMe = await api('/api/auth/me', {
+      headers: { Authorization: `Bearer ${deletedToken}` },
+    });
+    assert.equal(staleMe.status, 401);
 
     // Admin changes own password and changes it back
     const adminChg = await api('/api/auth/change-password', {

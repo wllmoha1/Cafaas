@@ -27,8 +27,12 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     .prepare('SELECT id, role, is_active FROM users WHERE id = ?')
     .get(payload.sub) as { id: string; role: 'passenger' | 'driver' | 'admin'; is_active: number } | undefined;
 
-  if (!user || !user.is_active) {
-    res.status(403).json({ error: 'Akoonkan waa la xiray ama lama helin.' });
+  if (!user) {
+    res.status(401).json({ error: 'Fadhigaagu wuu dhacay ama akoonka lama helin. Fadlan mar kale soo gal.' });
+    return;
+  }
+  if (!user.is_active) {
+    res.status(403).json({ error: 'Akoonkan waa la xiray.' });
     return;
   }
 

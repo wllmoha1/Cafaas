@@ -9,6 +9,14 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T = Record<string, unknown>>(
   path: string,
   options: RequestInit = {},
@@ -30,7 +38,7 @@ export async function apiFetch<T = Record<string, unknown>>(
     json = { error: text };
   }
   if (!res.ok) {
-    throw new Error(String(json.error ?? `HTTP ${res.status}`));
+    throw new ApiError(String(json.error ?? `HTTP ${res.status}`), res.status);
   }
   return json as T;
 }
