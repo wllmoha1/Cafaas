@@ -811,5 +811,26 @@ describe('CAFAAS API End-to-End', () => {
       body: JSON.stringify({ errorMessage: 'Number not on WhatsApp' }),
     });
     assert.equal(failWa.status, 200);
+
+    // Verify real-time SSE stream pushes otp_queued immediately when forgot-password is requested
+    const abortCtrl = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/admin/otp-stream`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+      signal: abortCtrl.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    assert.ok((sseRes.headers.get('content-type') ?? '').includes('text/event-stream'));
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const firstChunk = decoder.decode((await reader.read()).value);
+    assert.ok(firstChunk.includes('event: connected'));
+    const trig = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', channel: 'whatsapp' }),
+    });
+    assert.equal(trig.status, 200);
+    const secondChunk = decoder.decode((await reader.read()).value);
+    assert.ok(secondChunk.includes('event: otp_queued'));
+    abortCtrl.abort();
   });
 });

@@ -4,6 +4,7 @@ import { getDb } from '../db/database.js';
 import { randomId } from '../utils/crypto.js';
 import { getSettingString } from './settings.js';
 import { scrubOtpFromText } from './whatsapp.js';
+import { emitOtpQueued } from './otpEvents.js';
 
 export type EmailMode = 'admin_queue' | 'resend' | 'brevo' | 'smtp';
 
@@ -364,9 +365,13 @@ export async function sendEmailOtp(params: {
     nowIso,
   );
 
-  return db
+  const createdRow = db
     .prepare('SELECT * FROM email_outbox WHERE id = ?')
     .get(id) as unknown as EmailOutboxRow;
+  if (createdRow.status === 'PENDING') {
+    emitOtpQueued({ channel: 'email', id, purpose: params.purpose, createdAt: nowIso });
+  }
+  return createdRow;
 }
 
 export async function sendEmailNotice(params: {
@@ -422,7 +427,11 @@ export async function sendEmailNotice(params: {
     nowIso,
   );
 
-  return db
+  const noticeRow = db
     .prepare('SELECT * FROM email_outbox WHERE id = ?')
     .get(id) as unknown as EmailOutboxRow;
+  if (noticeRow.status === 'PENDING') {
+    emitOtpQueued({ channel: 'email', id, purpose: params.purpose, createdAt: nowIso });
+  }
+  return noticeRow;
 }

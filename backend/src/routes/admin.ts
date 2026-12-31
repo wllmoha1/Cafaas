@@ -29,12 +29,36 @@ import {
   getEmailGatewayStatus,
   sendEmailNotice,
 } from '../services/email.js';
+import { onOtpQueued } from '../services/otpEvents.js';
 import { config } from '../config.js';
 
 export const adminRouter = Router();
 
 // Every admin route requires authenticated admin role
 adminRouter.use(requireAuth, requireRole('admin'));
+
+// ── Real-time Server-Sent Events (SSE) push stream for Desktop Auto-Sender ──
+adminRouter.get('/otp-stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('Connection', 'keep-alive');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+  res.write(`event: connected\ndata: ${JSON.stringify({ ok: true, time: new Date().toISOString() })}\n\n`);
+
+  const unsubscribe = onOtpQueued((ev) => {
+    res.write(`event: otp_queued\ndata: ${JSON.stringify(ev)}\n\n`);
+  });
+
+  const heartbeat = setInterval(() => {
+    res.write(': ping\n\n');
+  }, 20_000);
+
+  req.on('close', () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
 
 // ── Single-request Admin Bootstrap (avoids exhausting shared MySQL limits) ──
 adminRouter.get('/bootstrap', (req, res) => {

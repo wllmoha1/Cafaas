@@ -2,6 +2,7 @@ import { config } from '../config.js';
 import { getDb } from '../db/database.js';
 import { normalizePhone, randomId } from '../utils/crypto.js';
 import { getSettingString } from './settings.js';
+import { emitOtpQueued } from './otpEvents.js';
 
 export type WhatsappMode =
   | 'admin_queue'
@@ -412,9 +413,13 @@ export async function sendWhatsAppOtp(params: {
     nowIso,
   );
 
-  return db
+  const createdRow = db
     .prepare('SELECT * FROM whatsapp_outbox WHERE id = ?')
     .get(id) as unknown as WhatsappOutboxRow;
+  if (createdRow.status === 'PENDING') {
+    emitOtpQueued({ channel: 'whatsapp', id, purpose: params.purpose, createdAt: nowIso });
+  }
+  return createdRow;
 }
 
 export async function sendWhatsAppNotice(params: {
@@ -464,7 +469,11 @@ export async function sendWhatsAppNotice(params: {
     nowIso,
   );
 
-  return db
+  const noticeRow = db
     .prepare('SELECT * FROM whatsapp_outbox WHERE id = ?')
     .get(id) as unknown as WhatsappOutboxRow;
+  if (noticeRow.status === 'PENDING') {
+    emitOtpQueued({ channel: 'whatsapp', id, purpose: params.purpose, createdAt: nowIso });
+  }
+  return noticeRow;
 }

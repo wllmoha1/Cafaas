@@ -97,8 +97,13 @@ async function verifyHostReachableDns(hostname) {
 }
 
 let pollBusy = false;
+let pollAgain = false;
 let lastPollAt = null;
 let lastPollError = null;
+let realtimeConnected = false;
+let sseAbort = null;
+let sseReconnectTimer = null;
+let sseRunning = false;
 let serverPendingWa = 0;
 let serverPendingEmail = 0;
 let serverWaMode = 'unknown';
@@ -410,10 +415,101 @@ async function sendSingleEmail({ to, subject, text, html }) {
   return info.messageId || `SMTP-LOCAL-${Date.now()}`;
 }
 
+// ── Real-time Server-Sent Events (SSE) Instant Push Listener ─────────────
+function stopOtpStream() {
+  if (sseReconnectTimer) {
+    clearTimeout(sseReconnectTimer);
+    sseReconnectTimer = null;
+  }
+  if (sseAbort) {
+    try { sseAbort.abort(); } catch {}
+    sseAbort = null;
+  }
+  sseRunning = false;
+  realtimeConnected = false;
+}
+
+function scheduleSseReconnect(delayMs = 4000) {
+  if (!cfg.adminToken) return;
+  if (sseReconnectTimer) clearTimeout(sseReconnectTimer);
+  sseReconnectTimer = setTimeout(() => {
+    sseReconnectTimer = null;
+    startOtpStream();
+  }, delayMs);
+}
+
+async function startOtpStream() {
+  if (sseRunning || !cfg.adminToken) return;
+  sseRunning = true;
+  const controller = new AbortController();
+  sseAbort = controller;
+  const url = `${normalizeServerUrl(cfg.serverUrl)}/api/admin/otp-stream`;
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        Accept: 'text/event-stream',
+        Authorization: `Bearer ${cfg.adminToken}`,
+      },
+    });
+    if (res.status === 401 || res.status === 403) {
+      cfg.adminToken = '';
+      saveConfig(cfg);
+      addLog('error', 'auth', 'Fadhiga Admin-ka wuu dhacay (SSE) — fadlan mar kale soo gal.');
+      stopOtpStream();
+      return;
+    }
+    if (!res.ok || !res.body) {
+      realtimeConnected = false;
+      sseRunning = false;
+      scheduleSseReconnect(5000);
+      return;
+    }
+    realtimeConnected = true;
+    addLog('ok', 'system', 'Live Push (SSE) wuu ku xirmay server-ka — OTP-yadu ilbiriqsiyo gudahood ayay baxayaan!');
+    triggerInstantPoll();
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (cfg.adminToken && !controller.signal.aborted) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const blocks = buffer.split(/\r?\n\r?\n/);
+      buffer = blocks.pop() || '';
+      for (const block of blocks) {
+        if (block.includes('event: otp_queued')) {
+          addLog('info', 'system', 'Codsi OTP cusub ayaa server-ka soo gaaray — dirayaa hadda...');
+          triggerInstantPoll();
+        }
+      }
+    }
+  } catch {
+    // Reconnect silently unless aborted by logout
+  } finally {
+    realtimeConnected = false;
+    sseRunning = false;
+    if (sseAbort === controller) sseAbort = null;
+    if (cfg.adminToken) scheduleSseReconnect(4000);
+  }
+}
+
+function triggerInstantPoll() {
+  if (!cfg.adminToken) return;
+  if (pollBusy) {
+    pollAgain = true;
+    return;
+  }
+  pollQueues().catch(() => {});
+}
+
 // ── Background Queue Poller (WhatsApp + Email) ───────────────────────────
 async function pollQueues() {
   if (pollBusy || !cfg.adminToken) return;
   pollBusy = true;
+  pollAgain = false;
   lastPollAt = new Date().toISOString();
   try {
     // 1) WhatsApp Outbox
@@ -435,8 +531,10 @@ async function pollQueues() {
       serverPendingWa = waPending.length;
 
       if (cfg.autoSend && waState === 'connected' && waPending.length > 0) {
-        // Send oldest pending first
-        for (const item of [...waPending].reverse()) {
+        // Send oldest pending first — zero delay before the 1st message for instant OTP delivery!
+        const orderedWa = [...waPending].reverse();
+        for (let idx = 0; idx < orderedWa.length; idx++) {
+          const item = orderedWa[idx];
           if (!cfg.autoSend || waState !== 'connected') break;
           if (inFlightWa.has(item.id)) continue;
           if (!canSendUnderRateLimit()) {
@@ -454,8 +552,10 @@ async function pollQueues() {
             waRetries.delete(item.id);
             sentWaCount += 1;
             addLog('ok', 'whatsapp', `La diray -> ${item.to_phone} (${item.purpose})`);
-            const delayMs = Math.max(2000, Math.min(15000, (Number(cfg.delaySeconds) || 3) * 1000));
-            await sleep(delayMs);
+            if (idx < orderedWa.length - 1) {
+              const delayMs = Math.max(2000, Math.min(15000, (Number(cfg.delaySeconds) || 3) * 1000));
+              await sleep(delayMs);
+            }
           } catch (err) {
             const msg = err instanceof Error ? err.message : String(err);
             const tries = (waRetries.get(item.id) || 0) + 1;
@@ -539,6 +639,10 @@ async function pollQueues() {
     lastPollError = err instanceof Error ? err.message : String(err);
   } finally {
     pollBusy = false;
+    if (pollAgain && cfg.adminToken) {
+      pollAgain = false;
+      setImmediate(() => pollQueues().catch(() => {}));
+    }
   }
 }
 
@@ -589,6 +693,7 @@ app.get('/api/status', (_req, res) => {
       sent: sentEmailCount,
     },
     failedCount,
+    realtimeConnected,
     lastPollAt,
     lastPollError,
     logs: activityLog.slice(0, 60),
@@ -622,7 +727,9 @@ app.post('/api/login', async (req, res) => {
     cfg.adminName = String(loginRes.data.user.fullName || 'Admin');
     saveConfig(cfg);
     addLog('ok', 'auth', `Admin (${cfg.adminName}) si guul ah ayuu ugu xirmay ${cfg.serverUrl}`);
-    pollQueues().catch(() => {});
+    stopOtpStream();
+    startOtpStream();
+    triggerInstantPoll();
     res.json({ ok: true, adminName: cfg.adminName, adminPhone: cfg.adminPhone });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Khalad xiriirka ah.' });
@@ -633,6 +740,7 @@ app.post('/api/logout', (_req, res) => {
   cfg.adminToken = '';
   cfg.adminName = '';
   saveConfig(cfg);
+  stopOtpStream();
   serverPendingWa = 0;
   serverPendingEmail = 0;
   addLog('info', 'auth', 'Fadhigii Admin-ka waa laga baxay.');
@@ -726,8 +834,9 @@ app.post('/api/test-email', async (req, res) => {
 app.listen(PORT, HOST, () => {
   addLog('ok', 'system', `CAFAAS Desktop Sender wuxuu ka shaqeynayaa http://${HOST}:${PORT}`);
   connectWhatsApp().catch(() => {});
+  if (cfg.adminToken) startOtpStream();
   pollQueues().catch(() => {});
   setInterval(() => {
     pollQueues().catch(() => {});
-  }, Math.max(3000, Number(cfg.pollIntervalMs) || 4000));
+  }, Math.max(2500, Math.min(Number(cfg.pollIntervalMs) || 3000, 3000)));
 });

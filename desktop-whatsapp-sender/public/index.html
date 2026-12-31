@@ -179,6 +179,7 @@
       <p>WhatsApp (QR — Xad la'aan, $0/bil) &amp; Email (Gmail/SMTP) OTP Dispatcher</p>
     </div>
     <div class="top-actions">
+      <span id="livePushPill" class="pill warn">Live Push: Sugaya</span>
       <button id="toggleAutoBtn" class="btn btn-toggle-on" onclick="toggleAuto()">Auto-Send: ON</button>
       <button class="btn btn-outline" onclick="pollNow()">↻ Hubi Hadda</button>
     </div>
@@ -387,6 +388,13 @@
         const autoBtn = document.getElementById('toggleAutoBtn');
         autoBtn.textContent = s.autoSend ? 'Auto-Send: ON' : 'Auto-Send: OFF';
         autoBtn.className = 'btn ' + (s.autoSend ? 'btn-toggle-on' : 'btn-toggle-off');
+        if (s.realtimeConnected) {
+          setPill('livePushPill', 'Live Push: ON ⚡', 'ok');
+        } else if (s.authenticated) {
+          setPill('livePushPill', 'Backup Poll (3s)', 'warn');
+        } else {
+          setPill('livePushPill', 'Live Push: Sugaya', 'warn');
+        }
 
         // Auth UI
         if (s.authenticated) {
