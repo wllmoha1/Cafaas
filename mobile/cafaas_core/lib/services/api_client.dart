@@ -257,8 +257,42 @@ class CafaasApiClient {
   }
 
   // ── Auth ──────────────────────────────────────────────────────────────
-  Future<Map<String, dynamic>> requestOtp(String phone) =>
-      _request('POST', '/api/auth/request-otp', body: {'phone': phone}, auth: false);
+  Future<Map<String, dynamic>> requestOtp(
+    String phone, {
+    String channel = 'whatsapp',
+    String purpose = 'login',
+  }) =>
+      _request(
+        'POST',
+        '/api/auth/request-otp',
+        body: {'phone': phone, 'channel': channel, 'purpose': purpose},
+        auth: false,
+      );
+
+  Future<Map<String, dynamic>> forgotPassword(
+    String phone, {
+    String channel = 'whatsapp',
+  }) =>
+      _request(
+        'POST',
+        '/api/auth/forgot-password',
+        body: {'phone': phone, 'channel': channel},
+        auth: false,
+      );
+
+  Future<String> resetPassword({
+    required String phone,
+    required String code,
+    required String newPassword,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/api/auth/reset-password',
+      body: {'phone': phone, 'code': code, 'newPassword': newPassword},
+      auth: false,
+    );
+    return (json['message'] ?? 'Furahaaga sirta ah si guul ah ayaa loo beddelay!').toString();
+  }
 
   Future<UserProfile> verifyOtp(String phone, String code, {String? fullName}) async {
     final json = await _request(
@@ -577,4 +611,17 @@ class CafaasApiClient {
 
   Future<void> sendDriverContact(String subject, String message) =>
       _request('POST', '/api/driver/contact', body: {'subject': subject, 'message': message});
+
+  // ── Admin Mobile WhatsApp OTP Dispatcher ──────────────────────────────
+  Future<Map<String, dynamic>> getAdminOverview() => _request('GET', '/api/admin/overview');
+
+  Future<Map<String, dynamic>> getWhatsappOutbox() => _request('GET', '/api/admin/whatsapp/outbox');
+
+  Future<void> markWhatsappSent(String id) async {
+    await _request('POST', '/api/admin/whatsapp/outbox/$id/mark-sent');
+  }
+
+  Future<void> cancelWhatsappItem(String id) async {
+    await _request('POST', '/api/admin/whatsapp/outbox/$id/cancel');
+  }
 }

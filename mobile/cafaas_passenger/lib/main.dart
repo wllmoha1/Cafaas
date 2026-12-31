@@ -56,7 +56,7 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
   void _onAuthed(UserProfile user) {
     setState(() {
       _user = user;
-      _tab = 0;
+      _tab = user.role == 'admin' ? 3 : 0;
     });
   }
 
@@ -113,6 +113,12 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                           config: _config,
                           onDriverApplied: _onAuthed,
                         ),
+                        if (_user!.role == 'admin')
+                          AdminWhatsappScreen(
+                            api: widget.api,
+                            config: _config,
+                            onLogout: _logout,
+                          ),
                         _AccountTab(
                           api: widget.api,
                           user: _user!,
@@ -129,23 +135,29 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                       child: NavigationBar(
                         selectedIndex: _tab,
                         onDestinationSelected: (i) => setState(() => _tab = i),
-                        destinations: const [
-                          NavigationDestination(
+                        destinations: [
+                          const NavigationDestination(
                             icon: Icon(Icons.directions_bus_outlined),
                             selectedIcon: Icon(Icons.directions_bus_rounded),
                             label: 'Safarro',
                           ),
-                          NavigationDestination(
+                          const NavigationDestination(
                             icon: Icon(Icons.confirmation_number_outlined),
                             selectedIcon: Icon(Icons.confirmation_number_rounded),
                             label: 'Tikidyo',
                           ),
-                          NavigationDestination(
+                          const NavigationDestination(
                             icon: Icon(Icons.support_agent_outlined),
                             selectedIcon: Icon(Icons.support_agent_rounded),
                             label: 'Darawal',
                           ),
-                          NavigationDestination(
+                          if (_user!.role == 'admin')
+                            const NavigationDestination(
+                              icon: Icon(Icons.chat_outlined),
+                              selectedIcon: Icon(Icons.chat_rounded),
+                              label: 'OTP',
+                            ),
+                          const NavigationDestination(
                             icon: Icon(Icons.person_outline_rounded),
                             selectedIcon: Icon(Icons.person_rounded),
                             label: 'Akoon',

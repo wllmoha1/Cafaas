@@ -575,4 +575,87 @@ describe('CAFAAS API End-to-End', () => {
       }),
     });
   });
+
+  it('queues WhatsApp OTP from +252619232487, supports forgot/reset password, and scrubs OTP on mark-sent', async () => {
+    const forgot = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', channel: 'whatsapp' }),
+    });
+    assert.equal(forgot.status, 200);
+    assert.equal(forgot.data.channel, 'whatsapp');
+    assert.equal(forgot.data.senderPhone, '+252619232487');
+    assert.equal(forgot.data.deliveryMode, 'admin_queue');
+    const code = String(forgot.data.sandboxOtp);
+    assert.equal(code.length, 6);
+
+    // Admin fetches WhatsApp outbox queue and sees the pending wa.me link with OTP
+    const outbox = await api('/api/admin/whatsapp/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(outbox.status, 200);
+    assert.equal(outbox.data.senderPhone, '+252619232487');
+    assert.ok(Number(outbox.data.pendingCount) >= 1);
+    const items = outbox.data.items as Array<{
+      id: string;
+      status: string;
+      wa_link: string;
+      message: string;
+      from_phone: string;
+    }>;
+    const pendingItem = items.find((i) => i.status === 'PENDING' && i.message.includes(code));
+    assert.ok(pendingItem);
+    assert.equal(pendingItem.from_phone, '+252619232487');
+    assert.ok(pendingItem.wa_link.startsWith('https://wa.me/252615123456?text='));
+
+    // Admin marks sent -> OTP code is scrubbed from stored message & wa_link cleared
+    const mark = await api(`/api/admin/whatsapp/outbox/${pendingItem.id}/mark-sent`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(mark.status, 200);
+
+    const outboxAfter = await api('/api/admin/whatsapp/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const scrubbed = (outboxAfter.data.items as Array<{ id: string; status: string; message: string; wa_link: string | null }>).find(
+      (i) => i.id === pendingItem.id,
+    );
+    assert.ok(scrubbed);
+    assert.equal(scrubbed.status, 'SENT');
+    assert.equal(scrubbed.wa_link, null);
+    assert.equal(scrubbed.message.includes(code), false);
+
+    // User resets password with the verified OTP
+    const reset = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        phone: '+252615123456',
+        code,
+        newPassword: 'ResetViaWhatsApp99!',
+      }),
+    });
+    assert.equal(reset.status, 200);
+
+    const badOld = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', password: 'Passenger2026!' }),
+    });
+    assert.equal(badOld.status, 401);
+
+    const okNew = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', password: 'ResetViaWhatsApp99!' }),
+    });
+    assert.equal(okNew.status, 200);
+
+    // Restore original demo passenger password
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${okNew.data.token}` },
+      body: JSON.stringify({
+        currentPassword: 'ResetViaWhatsApp99!',
+        newPassword: 'Passenger2026!',
+      }),
+    });
+  });
 });

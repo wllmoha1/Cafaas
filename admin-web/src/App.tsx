@@ -11,6 +11,7 @@ type Tab =
   | 'users'
   | 'payments'
   | 'sms'
+  | 'whatsapp'
   | 'messages'
   | 'rebookings'
   | 'audit'
@@ -71,6 +72,18 @@ export default function App() {
   const [users, setUsers] = useState<Array<Record<string, unknown>>>([]);
   const [payments, setPayments] = useState<Array<Record<string, unknown>>>([]);
   const [smsLogs, setSmsLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [whatsappOutbox, setWhatsappOutbox] = useState<Array<Record<string, unknown>>>([]);
+  const [whatsappMeta, setWhatsappMeta] = useState<{
+    mode: string;
+    senderPhone: string;
+    cloudApiConfigured: boolean;
+    webhookConfigured: boolean;
+  }>({
+    mode: 'admin_queue',
+    senderPhone: '+252619232487',
+    cloudApiConfigured: false,
+    webhookConfigured: false,
+  });
   const [messages, setMessages] = useState<Array<Record<string, unknown>>>([]);
   const [rebookLogs, setRebookLogs] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
@@ -138,6 +151,13 @@ export default function App() {
         users: Array<Record<string, unknown>>;
         payments: Array<Record<string, unknown>>;
         smsLogs: Array<Record<string, unknown>>;
+        whatsappOutbox?: Array<Record<string, unknown>>;
+        whatsappMeta?: {
+          mode: string;
+          senderPhone: string;
+          cloudApiConfigured: boolean;
+          webhookConfigured: boolean;
+        };
         messages: Array<Record<string, unknown>>;
         rebookLogs: Array<Record<string, unknown>>;
         auditLogs: Array<Record<string, unknown>>;
@@ -156,6 +176,8 @@ export default function App() {
       setUsers(data.users ?? []);
       setPayments(data.payments ?? []);
       setSmsLogs(data.smsLogs ?? []);
+      setWhatsappOutbox(data.whatsappOutbox ?? []);
+      if (data.whatsappMeta) setWhatsappMeta(data.whatsappMeta);
       setMessages(data.messages ?? []);
       setRebookLogs(data.rebookLogs ?? []);
       setAuditLogs(data.auditLogs ?? []);
@@ -333,6 +355,7 @@ export default function App() {
     { id: 'tickets', label: 'Tikidyada & Badalaadda', badge: Number(metrics.rebookEligibleTickets ?? 0) || undefined },
     { id: 'users', label: 'Isticmaalayaasha' },
     { id: 'payments', label: 'Lacag-bixinta' },
+    { id: 'whatsapp', label: 'WhatsApp OTP', badge: Number(metrics.pendingWhatsappOtp ?? 0) || undefined },
     { id: 'sms', label: 'SMS Outbox' },
     { id: 'messages', label: 'Fariimaha Darawalada', badge: Number(metrics.openContactMessages ?? 0) || undefined },
     { id: 'rebookings', label: 'Taariikhda Badalaadda' },
@@ -455,6 +478,7 @@ export default function App() {
     booking: 'Iibsiga Tikidka, Komishanka & Xamuulka',
     payments: 'Nidaamka Lacag-bixinta Otomaatigga ah',
     sms: 'Nidaamka SMS-ka',
+    whatsapp: 'WhatsApp OTP (+252619232487)',
     terms: 'Shuruudaha Tikidka',
     brand: 'Xogta CAFAAS & Xiriirka',
     custom: 'Xeerar Gaar ah',
@@ -1137,6 +1161,107 @@ export default function App() {
               </table>
             </div>
           </div>
+        )}
+
+        {tab === 'whatsapp' && (
+          <>
+            <div className="panel" style={{ marginBottom: 18 }}>
+              <div className="panel-head">
+                <div>
+                  <h3 style={{ margin: 0 }}>WhatsApp OTP Dispatcher ({whatsappMeta.senderPhone})</h3>
+                  <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 13 }}>
+                    Codsiyada <strong>Forgot Password</strong> &amp; <strong>Login OTP</strong> waxay si toos ah ugu soo dhacaan halkan iyo app-ka mobilka ee Admin-ka.
+                  </p>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={loadAll}>↻ Cusbooneysii</button>
+              </div>
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <span className="badge badge-blue">Mode: {whatsappMeta.mode}</span>
+                <span className={`badge ${whatsappMeta.cloudApiConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Meta Cloud API: {whatsappMeta.cloudApiConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+                <span className={`badge ${whatsappMeta.webhookConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Webhook Gateway: {whatsappMeta.webhookConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+              </div>
+              <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 0', lineHeight: 1.5 }}>
+                <strong>Admin Queue (Personal WhatsApp):</strong> Taabo <em>Dir WhatsApp</em> si aad fariinta OTP-ga uga dirto lambarkaaga <code>{whatsappMeta.senderPhone}</code>, kadibna taabo <em>La Diray ✓</em> (koodka OTP-ga isla markiiba waa la qarinayaa amni ahaan).
+                Si uu 100% <strong>zero-tap otomaatig</strong> u noqdo, geli furayaasha <code>WHATSAPP_PHONE_NUMBER_ID</code> + <code>WHATSAPP_ACCESS_TOKEN</code> (ama <code>WHATSAPP_WEBHOOK_URL</code>) gudaha Render Environment oo Settings-ka ka dhig <code>whatsapp_mode = cloud_api</code> ama <code>webhook</code>.
+              </p>
+            </div>
+            <div className="panel">
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Qofka / Taleefanka</th>
+                      <th>Ujeeddada</th>
+                      <th>Fariinta</th>
+                      <th>Xaalad</th>
+                      <th>Waqtiga</th>
+                      <th>Ficil</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {whatsappOutbox.length === 0 ? (
+                      <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>Wali ma jiraan codsiyo WhatsApp OTP ah.</td></tr>
+                    ) : whatsappOutbox.map((w) => (
+                      <tr key={String(w.id)}>
+                        <td>
+                          <strong>{String(w.recipient_name ?? 'Rakaab CAFAAS')}</strong>
+                          <div style={{ fontSize: 12, color: '#64748b' }}>{String(w.to_phone)}</div>
+                        </td>
+                        <td>
+                          <span className="badge badge-blue">{String(w.purpose)}</span>
+                          {w.otp_masked ? <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>{String(w.otp_masked)}</div> : null}
+                        </td>
+                        <td style={{ maxWidth: 360, fontSize: 12.5, whiteSpace: 'pre-wrap' }}>{String(w.message)}</td>
+                        <td>{statusBadge(String(w.status))}</td>
+                        <td style={{ fontSize: 12 }}>{fmtDate(w.created_at)}</td>
+                        <td>
+                          {String(w.status) === 'PENDING' ? (
+                            <div className="actions-row">
+                              {w.wa_link ? (
+                                <a
+                                  className="btn btn-primary btn-sm"
+                                  href={String(w.wa_link)}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  style={{ textDecoration: 'none' }}
+                                >
+                                  Dir WhatsApp
+                                </a>
+                              ) : null}
+                              <button
+                                className="btn btn-outline btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/whatsapp/outbox/${w.id}/mark-sent`, { method: 'POST' });
+                                  notify('WhatsApp OTP waa loo calaamadeeyay LA DIRAY (koodka waa la qariyay).');
+                                  loadAll();
+                                }}
+                              >
+                                La Diray ✓
+                              </button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/whatsapp/outbox/${w.id}/cancel`, { method: 'POST' });
+                                  notify('Codsigii waa la joojiyay.');
+                                  loadAll();
+                                }}
+                              >
+                                Jooji
+                              </button>
+                            </div>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
         )}
 
         {tab === 'sms' && (

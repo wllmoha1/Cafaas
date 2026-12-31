@@ -265,6 +265,26 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS whatsapp_outbox (
+      id TEXT PRIMARY KEY,
+      to_phone TEXT NOT NULL,
+      from_phone TEXT NOT NULL,
+      recipient_name TEXT,
+      purpose TEXT NOT NULL DEFAULT 'login',
+      message TEXT NOT NULL,
+      otp_masked TEXT,
+      delivery_mode TEXT NOT NULL DEFAULT 'admin_queue',
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'EXPIRED', 'CANCELLED')),
+      wa_link TEXT,
+      external_id TEXT,
+      error_message TEXT,
+      dispatched_by_user_id TEXT REFERENCES users(id),
+      dispatched_at TEXT,
+      expires_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Safe additive column migrations for existing SQLite databases

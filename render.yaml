@@ -22,5 +22,9 @@ services:
         value: sandbox
       - key: SMS_MODE
         value: sandbox
+      - key: WHATSAPP_MODE
+        value: admin_queue
+      - key: WHATSAPP_SENDER_PHONE
+        value: "+252619232487"
       - key: DATABASE_PATH
         value: /app/data/cafaas.sqlite

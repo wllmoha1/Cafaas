@@ -14,6 +14,13 @@ import { executeRebook } from '../services/rebooking.js';
 import { runReminderSweep } from '../services/scheduler.js';
 import { confirmTicketPayment } from '../services/payment.js';
 import { fetchExpandedTicket } from './tickets.js';
+import {
+  expireOldWhatsappOtps,
+  getActiveWhatsappMode,
+  getWhatsappSenderPhone,
+  scrubOtpFromText,
+} from '../services/whatsapp.js';
+import { config } from '../config.js';
 
 export const adminRouter = Router();
 
@@ -61,6 +68,7 @@ adminRouter.get('/bootstrap', (req, res) => {
           count('SELECT COALESCE(SUM(penalty_applied_usd), 0) AS v FROM tickets'),
         ),
         totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
+        pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
         openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
       },
       activePolicy: {
@@ -130,6 +138,21 @@ adminRouter.get('/bootstrap', (req, res) => {
       )
       .all(),
     smsLogs: db.prepare('SELECT * FROM sms_logs ORDER BY created_at DESC LIMIT 200').all(),
+    whatsappOutbox: (() => {
+      expireOldWhatsappOtps();
+      return db
+        .prepare(
+          `SELECT * FROM whatsapp_outbox
+           ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+        )
+        .all();
+    })(),
+    whatsappMeta: {
+      mode: getActiveWhatsappMode(),
+      senderPhone: getWhatsappSenderPhone(),
+      cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
+      webhookConfigured: Boolean(config.whatsapp.webhookUrl),
+    },
     messages: db.prepare('SELECT * FROM driver_contact_messages ORDER BY created_at DESC LIMIT 200').all(),
     rebookLogs: db
       .prepare(
@@ -171,6 +194,7 @@ adminRouter.get('/overview', (_req, res) => {
         count('SELECT COALESCE(SUM(penalty_applied_usd), 0) AS v FROM tickets'),
       ),
       totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
+      pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
       openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
     },
     activePolicy: {
@@ -962,4 +986,76 @@ adminRouter.get('/audit-logs', (_req, res) => {
   res.json({
     logs: db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all(),
   });
+});
+
+// ── WhatsApp OTP Outbox (Admin mobile app & web panel dispatcher from +252619232487) ──
+adminRouter.get('/whatsapp/outbox', (_req, res) => {
+  expireOldWhatsappOtps();
+  const db = getDb();
+  const items = db
+    .prepare(
+      `SELECT * FROM whatsapp_outbox
+       ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+    )
+    .all() as Array<{ status: string }>;
+  const pendingCount = items.filter((i) => i.status === 'PENDING').length;
+  res.json({
+    items,
+    pendingCount,
+    mode: getActiveWhatsappMode(),
+    senderPhone: getWhatsappSenderPhone(),
+    cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
+    webhookConfigured: Boolean(config.whatsapp.webhookUrl),
+  });
+});
+
+adminRouter.post('/whatsapp/outbox/:id/mark-sent', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, to_phone, message, purpose FROM whatsapp_outbox WHERE id = ?')
+    .get(req.params.id) as
+    | { id: string; to_phone: string; message: string; purpose: string }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Fariinta WhatsApp lama helin.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  // Security: scrub plaintext 6-digit OTP once dispatched so history never leaks codes
+  db.prepare(
+    `UPDATE whatsapp_outbox
+     SET status = 'SENT', message = ?, wa_link = NULL,
+         dispatched_by_user_id = ?, dispatched_at = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(scrubOtpFromText(row.message), req.authUser!.sub, now, now, row.id);
+
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'ADMIN_WHATSAPP_OTP_SENT',
+    entityType: 'whatsapp_outbox',
+    entityId: row.id,
+    details: { toPhone: row.to_phone, purpose: row.purpose },
+  });
+
+  res.json({ ok: true });
+});
+
+adminRouter.post('/whatsapp/outbox/:id/cancel', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, message FROM whatsapp_outbox WHERE id = ?')
+    .get(req.params.id) as { id: string; message: string } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Fariinta WhatsApp lama helin.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE whatsapp_outbox
+     SET status = 'CANCELLED', message = ?, wa_link = NULL, updated_at = ?
+     WHERE id = ?`,
+  ).run(scrubOtpFromText(row.message), now, row.id);
+
+  res.json({ ok: true });
 });

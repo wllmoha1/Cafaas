@@ -11,15 +11,22 @@ import {
   verifyPassword,
 } from '../utils/crypto.js';
 import { requireAuth } from '../middleware/auth.js';
-import { getSettingString } from '../services/settings.js';
+import { getSettingBoolean, getSettingString } from '../services/settings.js';
 import { sendSms } from '../services/sms.js';
+import {
+  getWhatsappSenderPhone,
+  scrubPendingWhatsappOtps,
+  sendWhatsAppNotice,
+  sendWhatsAppOtp,
+} from '../services/whatsapp.js';
 import { config } from '../config.js';
 
 export const authRouter = Router();
 
 const requestOtpSchema = z.object({
   phone: z.string().min(6).max(24),
-  purpose: z.enum(['login', 'driver_register']).default('login'),
+  purpose: z.enum(['login', 'driver_register', 'reset_password']).default('login'),
+  channel: z.enum(['whatsapp', 'sms']).default('whatsapp'),
 });
 
 authRouter.post('/request-otp', async (req, res) => {
@@ -40,19 +47,225 @@ authRouter.post('/request-otp', async (req, res) => {
      VALUES (?, ?, ?, ?, ?, 0, ?)`,
   ).run(randomId(), phone, sha256(code), parsed.data.purpose, expiresAt, now.toISOString());
 
+  const existingUser = db
+    .prepare('SELECT full_name FROM users WHERE phone = ?')
+    .get(phone) as { full_name: string } | undefined;
+
   const appName = getSettingString('app_name', 'CAFAAS');
-  await sendSms({
-    toPhone: phone,
-    template: 'OTP_LOGIN',
-    message: `${appName}: Koodkaaga xaqiijinta (OTP) waa ${code}. Wuxuu dhacayaa 10 daqiiqo gudahood. Ha la wadaagin qof kale.`,
+  const waEnabled = getSettingBoolean('whatsapp_otp_enabled', true);
+  const useWhatsapp = parsed.data.channel === 'whatsapp' && waEnabled;
+  const senderPhone = getWhatsappSenderPhone();
+  let deliveryMode = 'sms';
+
+  if (useWhatsapp) {
+    const waRow = await sendWhatsAppOtp({
+      toPhone: phone,
+      recipientName: existingUser?.full_name ?? null,
+      code,
+      purpose: parsed.data.purpose,
+      expiresMinutes: 10,
+    });
+    deliveryMode = waRow.delivery_mode;
+    // Also mirror a masked audit entry into sms_logs (no plaintext OTP leaked)
+    await sendSms({
+      toPhone: phone,
+      template: 'OTP_WHATSAPP_LOG',
+      message: `${appName}: Koodka OTP waxaa loogu diray WhatsApp (${senderPhone}) -> ${phone} [${waRow.otp_masked ?? '••••••'}].`,
+    });
+  } else {
+    await sendSms({
+      toPhone: phone,
+      template: 'OTP_LOGIN',
+      message: `${appName}: Koodkaaga xaqiijinta (OTP) waa ${code}. Wuxuu dhacayaa 10 daqiiqo gudahood. Ha la wadaagin qof kale.`,
+    });
+  }
+
+  res.json({
+    ok: true,
+    phone,
+    channel: useWhatsapp ? 'whatsapp' : 'sms',
+    senderPhone: useWhatsapp ? senderPhone : undefined,
+    deliveryMode,
+    message: useWhatsapp
+      ? `Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS (${senderPhone}). Fadlan hubi fariimaha WhatsApp-kaaga.`
+      : 'Koodka OTP waxaa laguu soo diray SMS ahaan.',
+    // Expose OTP only outside production so local testing works immediately
+    ...(config.isProduction ? {} : { sandboxOtp: code }),
+  });
+});
+
+// ── Forgot Password & Reset Password via WhatsApp OTP (+252619232487) ──
+const forgotPasswordSchema = z.object({
+  phone: z.string().min(6).max(24),
+  channel: z.enum(['whatsapp', 'sms']).default('whatsapp'),
+});
+
+authRouter.post('/forgot-password', async (req, res) => {
+  const parsed = forgotPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Fadlan geli lambar taleefan oo sax ah.' });
+    return;
+  }
+  const phone = normalizePhone(parsed.data.phone);
+  const db = getDb();
+  const user = db
+    .prepare('SELECT id, full_name, phone, is_active FROM users WHERE phone = ?')
+    .get(phone) as
+    | { id: string; full_name: string; phone: string; is_active: number }
+    | undefined;
+
+  if (!user) {
+    res.status(404).json({ error: 'Lambarkan kuma diiwaangashana nidaamka CAFAAS.' });
+    return;
+  }
+  if (!user.is_active) {
+    res.status(403).json({ error: 'Akoonkan waa la xiray. La xiriir maamulka CAFAAS.' });
+    return;
+  }
+
+  const code = generateOtpCode();
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + 10 * 60_000).toISOString();
+
+  db.prepare(
+    `INSERT INTO otp_codes (id, phone, code_hash, purpose, expires_at, attempts, created_at)
+     VALUES (?, ?, ?, 'reset_password', ?, 0, ?)`,
+  ).run(randomId(), phone, sha256(code), expiresAt, now.toISOString());
+
+  const appName = getSettingString('app_name', 'CAFAAS');
+  const senderPhone = getWhatsappSenderPhone();
+  const useWhatsapp =
+    parsed.data.channel === 'whatsapp' && getSettingBoolean('whatsapp_otp_enabled', true);
+  let deliveryMode = 'sms';
+
+  if (useWhatsapp) {
+    const waRow = await sendWhatsAppOtp({
+      toPhone: phone,
+      recipientName: user.full_name,
+      code,
+      purpose: 'reset_password',
+      expiresMinutes: 10,
+    });
+    deliveryMode = waRow.delivery_mode;
+    await sendSms({
+      toPhone: phone,
+      template: 'FORGOT_PASSWORD_WHATSAPP_LOG',
+      message: `${appName}: Codsiga dib-u-dejinta password-ka — OTP waxaa loogu diray WhatsApp (${senderPhone}) -> ${phone}.`,
+    });
+  } else {
+    await sendSms({
+      toPhone: phone,
+      template: 'FORGOT_PASSWORD_OTP',
+      message: `${appName}: Koodka dib-u-dejinta furahaaga sirta ah waa ${code}. Wuxuu dhacayaa 10 daqiiqo gudahood.`,
+    });
+  }
+
+  writeAuditLog({
+    actorUserId: user.id,
+    actorRole: 'system',
+    action: 'FORGOT_PASSWORD_OTP_REQUESTED',
+    entityType: 'user',
+    entityId: user.id,
+    details: { channel: useWhatsapp ? 'whatsapp' : 'sms', deliveryMode, senderPhone },
   });
 
   res.json({
     ok: true,
     phone,
-    message: 'Koodka OTP waxaa laguu soo diray SMS ahaan.',
-    // Expose OTP only outside production so local testing works immediately
+    channel: useWhatsapp ? 'whatsapp' : 'sms',
+    senderPhone: useWhatsapp ? senderPhone : undefined,
+    deliveryMode,
+    message: useWhatsapp
+      ? `Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS (${senderPhone}). Fadlan hubi WhatsApp-kaaga oo gali koodka 6-da lambar ah.`
+      : 'Koodka OTP waxaa laguu soo diray SMS ahaan.',
     ...(config.isProduction ? {} : { sandboxOtp: code }),
+  });
+});
+
+const resetPasswordSchema = z.object({
+  phone: z.string().min(6).max(24),
+  code: z.string().length(6),
+  newPassword: z.string().min(6).max(100),
+});
+
+authRouter.post('/reset-password', async (req, res) => {
+  const parsed = resetPasswordSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({
+      error: 'Fadlan geli lambarka, koodka OTP (6 lambar), iyo furaha cusub (min 6 xaraf).',
+    });
+    return;
+  }
+  const phone = normalizePhone(parsed.data.phone);
+  const db = getDb();
+  const nowIso = new Date().toISOString();
+
+  const otp = db
+    .prepare(
+      `SELECT * FROM otp_codes
+       WHERE phone = ? AND purpose = 'reset_password' AND verified_at IS NULL
+       ORDER BY created_at DESC LIMIT 1`,
+    )
+    .get(phone) as
+    | { id: string; code_hash: string; expires_at: string; attempts: number }
+    | undefined;
+
+  if (!otp) {
+    res.status(400).json({ error: 'Codsi OTP ah lama helin. Fadlan mar kale codso kood cusub.' });
+    return;
+  }
+  if (otp.attempts >= 5) {
+    res.status(429).json({ error: 'Isku-dayo badan. Fadlan codso kood OTP cusub.' });
+    return;
+  }
+  if (otp.expires_at < nowIso) {
+    res.status(400).json({ error: 'Koodka OTP wuu dhacay. Fadlan codso mid cusub.' });
+    return;
+  }
+  if (otp.code_hash !== sha256(parsed.data.code)) {
+    db.prepare('UPDATE otp_codes SET attempts = attempts + 1 WHERE id = ?').run(otp.id);
+    res.status(400).json({ error: 'Koodka OTP ma saxna.' });
+    return;
+  }
+
+  const user = db
+    .prepare('SELECT id, full_name, role, is_active FROM users WHERE phone = ?')
+    .get(phone) as
+    | { id: string; full_name: string; role: string; is_active: number }
+    | undefined;
+
+  if (!user || !user.is_active) {
+    res.status(403).json({ error: 'Akoonkan waa la xiray ama lama helin.' });
+    return;
+  }
+
+  db.prepare('UPDATE otp_codes SET verified_at = ? WHERE id = ?').run(nowIso, otp.id);
+  db.prepare('UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?').run(
+    hashPassword(parsed.data.newPassword),
+    nowIso,
+    user.id,
+  );
+  scrubPendingWhatsappOtps(phone, 'reset_password');
+
+  writeAuditLog({
+    actorUserId: user.id,
+    actorRole: user.role,
+    action: 'PASSWORD_RESET_VIA_OTP',
+    entityType: 'user',
+    entityId: user.id,
+  });
+
+  const appName = getSettingString('app_name', 'CAFAAS');
+  await sendWhatsAppNotice({
+    toPhone: phone,
+    recipientName: user.full_name,
+    purpose: 'password_changed_notice',
+    message: `${appName}: Furahaaga sirta ah si guul ah ayaa loo beddelay. Haddii aadan adigu samayn, isla markiiba la xiriir maamulka CAFAAS.`,
+  });
+
+  res.json({
+    ok: true,
+    message: 'Furahaaga sirta ah si guul ah ayaa loo beddelay! Hadda waad ku soo gali kartaa.',
   });
 });
 

@@ -19,6 +19,9 @@ class PublicAppConfig {
   final String paymentReceiverName;
   final Map<String, String> paymentUssdTemplates;
   final List<String> enabledPaymentProviders;
+  final bool whatsappOtpEnabled;
+  final String whatsappSenderPhone;
+  final String whatsappMode;
 
   PublicAppConfig({
     required this.appName,
@@ -41,6 +44,9 @@ class PublicAppConfig {
     required this.paymentReceiverName,
     required this.paymentUssdTemplates,
     required this.enabledPaymentProviders,
+    this.whatsappOtpEnabled = true,
+    this.whatsappSenderPhone = '+252619232487',
+    this.whatsappMode = 'admin_queue',
   });
 
   String previewUssdCode(String provider, double amountUsd) {
@@ -90,8 +96,56 @@ class PublicAppConfig {
       enabledPaymentProviders: ((j['enabledPaymentProviders'] as List?) ?? [])
           .map((e) => e.toString())
           .toList(),
+      whatsappOtpEnabled: j['whatsappOtpEnabled'] != false,
+      whatsappSenderPhone: (j['whatsappSenderPhone'] ?? '+252619232487').toString(),
+      whatsappMode: (j['whatsappMode'] ?? 'admin_queue').toString(),
     );
   }
+}
+
+class WhatsappOutboxItem {
+  final String id;
+  final String toPhone;
+  final String fromPhone;
+  final String? recipientName;
+  final String purpose;
+  final String message;
+  final String? otpMasked;
+  final String status;
+  final String deliveryMode;
+  final String? waLink;
+  final String? expiresAt;
+  final String createdAt;
+
+  WhatsappOutboxItem({
+    required this.id,
+    required this.toPhone,
+    required this.fromPhone,
+    this.recipientName,
+    required this.purpose,
+    required this.message,
+    this.otpMasked,
+    required this.status,
+    required this.deliveryMode,
+    this.waLink,
+    this.expiresAt,
+    required this.createdAt,
+  });
+
+  factory WhatsappOutboxItem.fromJson(Map<String, dynamic> j) => WhatsappOutboxItem(
+        id: (j['id'] ?? '').toString(),
+        toPhone: (j['to_phone'] ?? '').toString(),
+        fromPhone: (j['from_phone'] ?? '+252619232487').toString(),
+        recipientName: j['recipient_name']?.toString(),
+        purpose: (j['purpose'] ?? 'login').toString(),
+        message: (j['message'] ?? '').toString(),
+        otpMasked: j['otp_masked']?.toString(),
+        status: (j['status'] ?? 'PENDING').toString(),
+        deliveryMode: (j['delivery_mode'] ?? 'admin_queue').toString(),
+        waLink: j['wa_link']?.toString(),
+        expiresAt: j['expires_at']?.toString(),
+        createdAt: (j['created_at'] ?? '').toString(),
+      );
 }
 
 class PaymentLaunchResult {

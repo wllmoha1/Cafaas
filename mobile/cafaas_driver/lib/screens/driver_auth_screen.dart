@@ -24,8 +24,12 @@ class DriverAuthScreen extends StatefulWidget {
 
 class _DriverAuthScreenState extends State<DriverAuthScreen> {
   bool _isApply = false;
+  bool _isForgot = false;
+  bool _forgotSent = false;
   final _phone = TextEditingController();
   final _password = TextEditingController();
+  final _confirmPassword = TextEditingController();
+  final _otp = TextEditingController();
   final _name = TextEditingController();
   final _nationalId = TextEditingController();
   final _license = TextEditingController();
@@ -38,10 +42,11 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
   bool _obscurePass = true;
   bool _loading = false;
   String? _error;
+  String? _successMsg;
 
   @override
   void dispose() {
-    for (final c in [_phone, _password, _name, _nationalId, _license, _city, _plate, _model, _seats, _msg]) {
+    for (final c in [_phone, _password, _confirmPassword, _otp, _name, _nationalId, _license, _city, _plate, _model, _seats, _msg]) {
       c.dispose();
     }
     super.dispose();
@@ -53,15 +58,29 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
       setState(() => _error = 'Fadlan geli lambar taleefan oo sax ah.');
       return;
     }
-    if (_isApply &&
+    if (_isForgot) {
+      if (_forgotSent) {
+        if (_otp.text.trim().length != 6) {
+          setState(() => _error = 'Fadlan geli koodka WhatsApp OTP (6 lambar).');
+          return;
+        }
+        if (_password.text.length < 6) {
+          setState(() => _error = 'Furaha cusub waa inuu ugu yaraan 6 xaraf noqdaa.');
+          return;
+        }
+        if (_password.text != _confirmPassword.text) {
+          setState(() => _error = 'Labada furaha cusub isma laha.');
+          return;
+        }
+      }
+    } else if (_isApply &&
         (_name.text.trim().length < 2 ||
             _password.text.length < 6 ||
             _nationalId.text.trim().isEmpty ||
             _license.text.trim().isEmpty)) {
       setState(() => _error = 'Fadlan buuxi magaca, furaha sirta ah (min 6), aqoonsiga (ID), iyo laysinka.');
       return;
-    }
-    if (!_isApply && _password.text.isEmpty) {
+    } else if (!_isApply && _password.text.isEmpty) {
       setState(() => _error = 'Fadlan geli furahaaga sirta ah.');
       return;
     }
@@ -69,9 +88,35 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
     setState(() {
       _loading = true;
       _error = null;
+      _successMsg = null;
     });
     try {
-      if (!_isApply) {
+      if (_isForgot) {
+        if (!_forgotSent) {
+          final res = await widget.api.forgotPassword(_phone.text.trim(), channel: 'whatsapp');
+          setState(() {
+            _forgotSent = true;
+            _successMsg = (res['message'] ?? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka (+252619232487).').toString();
+            final sbx = res['sandboxOtp']?.toString();
+            if (sbx != null) _otp.text = sbx;
+          });
+        } else {
+          final msg = await widget.api.resetPassword(
+            phone: _phone.text.trim(),
+            code: _otp.text.trim(),
+            newPassword: _password.text,
+          );
+          if (!mounted) return;
+          setState(() {
+            _isForgot = false;
+            _forgotSent = false;
+            _otp.clear();
+            _password.clear();
+            _confirmPassword.clear();
+            _successMsg = msg;
+          });
+        }
+      } else if (!_isApply) {
         final user = await widget.api.login(_phone.text.trim(), _password.text);
         if (user.role != 'driver' && user.role != 'admin') {
           await widget.api.setToken(null);
@@ -134,7 +179,11 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                   const Center(child: CafaasLogo(height: 50, horizontal: true)),
                   const SizedBox(height: 28),
                   Text(
-                    _isApply ? 'Ku biir Darawalada' : 'Ku soo dhawoow',
+                    _isForgot
+                        ? 'Dib u deji furaha'
+                        : _isApply
+                            ? 'Ku biir Darawalada'
+                            : 'Ku soo dhawoow',
                     style: const TextStyle(
                       fontSize: 27,
                       fontWeight: FontWeight.w900,
@@ -144,14 +193,16 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    _isApply
-                        ? 'Is-diiwaangeli si kooxda CAFAAS kuugu ansixiso'
-                        : 'Soo gal app-ka Darawalka si aad u maamusho safarradaada',
+                    _isForgot
+                        ? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS (${widget.config?.whatsappSenderPhone ?? '+252619232487'})'
+                        : _isApply
+                            ? 'Is-diiwaangeli si kooxda CAFAAS kuugu ansixiso'
+                            : 'Soo gal app-ka Darawalka ama Admin-ka',
                     style: const TextStyle(fontSize: 14, color: CafaasTheme.muted),
                   ),
                   const SizedBox(height: 22),
 
-                  if (_isApply) ...[
+                  if (_isApply && !_isForgot) ...[
                     TextField(
                       controller: _name,
                       textCapitalization: TextCapitalization.words,
@@ -167,21 +218,57 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                   ),
                   const SizedBox(height: 12),
 
-                  TextField(
-                    controller: _password,
-                    obscureText: _obscurePass,
-                    decoration: _fieldDeco('Furaha Sirta ah', Icons.lock_outline_rounded).copyWith(
-                      suffixIcon: IconButton(
-                        onPressed: () => setState(() => _obscurePass = !_obscurePass),
-                        icon: Icon(
-                          _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
-                          size: 20,
+                  if (_isForgot && _forgotSent) ...[
+                    TextField(
+                      controller: _otp,
+                      keyboardType: TextInputType.number,
+                      maxLength: 6,
+                      decoration: _fieldDeco('Koodka WhatsApp OTP (6 lambar)', Icons.chat_outlined).copyWith(counterText: ''),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  if (!_isForgot || _forgotSent) ...[
+                    TextField(
+                      controller: _password,
+                      obscureText: _obscurePass,
+                      decoration: _fieldDeco(_isForgot ? 'Furaha Sirta ah ee Cusub' : 'Furaha Sirta ah', Icons.lock_outline_rounded).copyWith(
+                        suffixIcon: IconButton(
+                          onPressed: () => setState(() => _obscurePass = !_obscurePass),
+                          icon: Icon(
+                            _obscurePass ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                            size: 20,
+                          ),
                         ),
                       ),
                     ),
-                  ),
+                  ],
 
-                  if (_isApply) ...[
+                  if (_isForgot && _forgotSent) ...[
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _confirmPassword,
+                      obscureText: _obscurePass,
+                      decoration: _fieldDeco('Xaqiiji Furaha Cusub', Icons.verified_user_outlined),
+                    ),
+                  ],
+
+                  if (!_isApply && !_isForgot)
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: () => setState(() {
+                          _isForgot = true;
+                          _forgotSent = false;
+                          _error = null;
+                          _successMsg = null;
+                        }),
+                        style: TextButton.styleFrom(foregroundColor: CafaasTheme.primary),
+                        child: const Text('Ma ilowday furaha?', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                      ),
+                    ),
+
+                  if (_isApply && !_isForgot) ...[
                     const SizedBox(height: 12),
                     Row(
                       children: [
@@ -250,6 +337,30 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                     ),
                   ],
 
+                  if (_successMsg != null) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: CafaasTheme.primarySoft,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: CafaasTheme.primary.withValues(alpha: 0.25)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.check_circle_rounded, color: CafaasTheme.primaryDark, size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _successMsg!,
+                              style: const TextStyle(fontSize: 12.5, height: 1.35, fontWeight: FontWeight.w600, color: CafaasTheme.primaryDark),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+
                   if (_error != null) ...[
                     const SizedBox(height: 14),
                     Container(
@@ -297,7 +408,11 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                                 Text('Sug wax yar...'),
                               ],
                             )
-                          : Text(_isApply ? 'Dir Codsiga Darawalka' : 'Soo Gal'),
+                          : Text(_isForgot
+                              ? (_forgotSent ? 'Beddel Furaha Sirta ah' : 'Ii Soo Dir WhatsApp OTP')
+                              : _isApply
+                                  ? 'Dir Codsiga Darawalka'
+                                  : 'Soo Gal'),
                     ),
                   ),
 
@@ -318,8 +433,14 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                     height: 49,
                     child: OutlinedButton.icon(
                       onPressed: () => setState(() {
-                        _isApply = !_isApply;
+                        if (_isForgot) {
+                          _isForgot = false;
+                          _forgotSent = false;
+                        } else {
+                          _isApply = !_isApply;
+                        }
                         _error = null;
+                        _successMsg = null;
                       }),
                       style: OutlinedButton.styleFrom(
                         backgroundColor: Colors.white,
@@ -327,8 +448,8 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                         side: const BorderSide(color: Color(0xFFE2E8F0)),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      icon: Icon(_isApply ? Icons.login_rounded : Icons.person_add_outlined, size: 19, color: CafaasTheme.primaryDark),
-                      label: Text(_isApply ? 'Ku laabo Soo Gal' : 'Codso Darawalnimo CAFAAS'),
+                      icon: Icon((_isApply || _isForgot) ? Icons.login_rounded : Icons.person_add_outlined, size: 19, color: CafaasTheme.primaryDark),
+                      label: Text((_isApply || _isForgot) ? 'Ku laabo Soo Gal' : 'Codso Darawalnimo CAFAAS'),
                     ),
                   ),
                   const SizedBox(height: 10),

@@ -34,4 +34,18 @@ export const config = {
     apiKey: process.env.SMS_API_KEY ?? '',
     senderId: process.env.SMS_SENDER_ID ?? 'CAFAAS',
   },
+
+  whatsapp: {
+    defaultMode: (process.env.WHATSAPP_MODE ?? 'admin_queue') as
+      | 'admin_queue'
+      | 'cloud_api'
+      | 'webhook',
+    senderPhone: process.env.WHATSAPP_SENDER_PHONE ?? '+252619232487',
+    cloudApiUrl:
+      process.env.WHATSAPP_CLOUD_API_URL ?? 'https://graph.facebook.com/v21.0',
+    phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? '',
+    accessToken: process.env.WHATSAPP_ACCESS_TOKEN ?? '',
+    webhookUrl: process.env.WHATSAPP_WEBHOOK_URL ?? '',
+    webhookToken: process.env.WHATSAPP_WEBHOOK_TOKEN ?? '',
+  },
 };

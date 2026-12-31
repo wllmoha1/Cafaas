@@ -22,6 +22,7 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> {
   PublicAppConfig? _config;
   bool _ready = false;
   bool _signedIn = false;
+  bool _isAdmin = false;
 
   @override
   void initState() {
@@ -37,10 +38,12 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> {
       try {
         final me = await widget.api.getMe();
         _signedIn = me.role == 'driver' || me.role == 'admin';
+        _isAdmin = me.role == 'admin';
       } on ApiException catch (e) {
         if (e.statusCode == 401 || e.statusCode == 403) {
           await widget.api.setToken(null);
           _signedIn = false;
+          _isAdmin = false;
         }
       } catch (_) {}
     }
@@ -61,18 +64,32 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> {
                 body: Center(child: CircularProgressIndicator(color: CafaasTheme.primaryDark)),
               )
             : _signedIn
-                ? DriverHomeScreen(
-                    api: widget.api,
-                    config: _config,
-                    onLogout: () async {
-                      await widget.api.setToken(null);
-                      if (mounted) setState(() => _signedIn = false);
-                    },
-                  )
+                ? (_isAdmin
+                    ? AdminWhatsappScreen(
+                        api: widget.api,
+                        config: _config,
+                        onLogout: () async {
+                          await widget.api.setToken(null);
+                          if (mounted) {
+                            setState(() {
+                              _signedIn = false;
+                              _isAdmin = false;
+                            });
+                          }
+                        },
+                      )
+                    : DriverHomeScreen(
+                        api: widget.api,
+                        config: _config,
+                        onLogout: () async {
+                          await widget.api.setToken(null);
+                          if (mounted) setState(() => _signedIn = false);
+                        },
+                      ))
                 : DriverAuthScreen(
                     api: widget.api,
                     config: _config,
-                    onAuthenticated: () => setState(() => _signedIn = true),
+                    onAuthenticated: () => _init(),
                   ),
       ),
     );

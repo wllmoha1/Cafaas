@@ -8,7 +8,7 @@ export interface SettingDefinition {
   key: string;
   value: string;
   value_type: SettingValueType;
-  category: 'brand' | 'apps' | 'rebooking' | 'booking' | 'payments' | 'sms' | 'terms';
+  category: 'brand' | 'apps' | 'rebooking' | 'booking' | 'payments' | 'sms' | 'whatsapp' | 'terms';
   label_so: string;
   description_so: string;
 }
@@ -257,6 +257,31 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     description_so: 'Magaca ka soo muuqanaya fariinta SMS-ka.',
   },
   {
+    key: 'whatsapp_otp_enabled',
+    value: 'true',
+    value_type: 'boolean',
+    category: 'whatsapp',
+    label_so: 'Shid OTP-ga WhatsApp-ka',
+    description_so: 'U dir koodadka OTP & Forgot Password WhatsApp ahaan.',
+  },
+  {
+    key: 'whatsapp_sender_phone',
+    value: config.whatsapp.senderPhone,
+    value_type: 'string',
+    category: 'whatsapp',
+    label_so: 'Lambarka WhatsApp-ka Admin-ka',
+    description_so: 'Lambarka rasmiga ah ee OTP-yada laga dirayo (default: +252619232487).',
+  },
+  {
+    key: 'whatsapp_mode',
+    value: config.whatsapp.defaultMode,
+    value_type: 'string',
+    category: 'whatsapp',
+    label_so: 'Habka Dirista WhatsApp (admin_queue / cloud_api / webhook)',
+    description_so:
+      'admin_queue = ku dir gacantaada (1-tap) app-ka Admin-ka; cloud_api = Meta WhatsApp Cloud API (otomaatig buuxa); webhook = UltraMsg/Green API/Evolution gateway (otomaatig buuxa).',
+  },
+  {
     key: 'app_version',
     value: '2.0.0',
     value_type: 'string',
@@ -453,6 +478,9 @@ export function getPublicConfig() {
       'WAAFIPAY',
     ]),
     smsMode: getSettingString('sms_mode', 'sandbox'),
+    whatsappOtpEnabled: getSettingBoolean('whatsapp_otp_enabled', true),
+    whatsappSenderPhone: getSettingString('whatsapp_sender_phone', config.whatsapp.senderPhone),
+    whatsappMode: getSettingString('whatsapp_mode', config.whatsapp.defaultMode),
     appVersion: getSettingString('app_version', '2.0.0'),
     passengerApkUrl: getSettingString('passenger_apk_url', '/downloads/CAFAAS-Passenger.apk'),
     driverApkUrl: getSettingString('driver_apk_url', '/downloads/CAFAAS-Driver.apk'),
