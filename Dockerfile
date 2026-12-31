@@ -23,7 +23,6 @@ ENV PORT=4000
 ENV DATABASE_PATH=/app/data/cafaas.sqlite
 
 RUN mkdir -p /app/data
-VOLUME ["/app/data"]
 
 EXPOSE 4000
 CMD ["node", "backend/dist/server.js"]
