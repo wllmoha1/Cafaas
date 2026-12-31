@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cafaas_core/cafaas_core.dart';
 import 'screens/home_screen.dart';
@@ -20,23 +21,50 @@ class CafaasPassengerApp extends StatefulWidget {
   State<CafaasPassengerApp> createState() => _CafaasPassengerAppState();
 }
 
-class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
+class _CafaasPassengerAppState extends State<CafaasPassengerApp> with WidgetsBindingObserver {
   PublicAppConfig? _config;
   UserProfile? _user;
   bool _checkingSession = true;
   int _tab = 0;
+  Timer? _configTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bootstrap();
+    _configTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      _refreshConfig();
+    });
   }
 
-  Future<void> _bootstrap() async {
+  @override
+  void dispose() {
+    _configTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshConfig();
+    }
+  }
+
+  Future<void> _refreshConfig() async {
     try {
       final cfg = await widget.api.getPublicConfig();
       if (mounted) setState(() => _config = cfg);
     } catch (_) {}
+  }
+
+  Future<void> _bootstrap() async {
+    final cached = await widget.api.loadCachedConfig();
+    if (cached != null && mounted) {
+      setState(() => _config = cached);
+    }
+    await _refreshConfig();
 
     if (widget.api.isAuthenticated) {
       try {
@@ -101,6 +129,7 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                           onUserChanged: _onAuthed,
                           onOpenJoin: () => setState(() => _tab = 2),
                           onOpenTickets: () => setState(() => _tab = 1),
+                          onRefreshConfig: _refreshConfig,
                         ),
                         MyTicketsScreen(
                           api: widget.api,
@@ -112,12 +141,14 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                           api: widget.api,
                           config: _config,
                           onDriverApplied: _onAuthed,
+                          onRefreshConfig: _refreshConfig,
                         ),
                         if (_user!.role == 'admin')
                           AdminWhatsappScreen(
                             api: widget.api,
                             config: _config,
                             onLogout: _logout,
+                            onRefreshConfig: _refreshConfig,
                           ),
                         _AccountTab(
                           api: widget.api,
@@ -125,6 +156,7 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                           config: _config,
                           onAuthed: _onAuthed,
                           onLogout: _logout,
+                          onRefreshConfig: _refreshConfig,
                         ),
                       ],
                     ),
@@ -134,7 +166,10 @@ class _CafaasPassengerAppState extends State<CafaasPassengerApp> {
                       ),
                       child: NavigationBar(
                         selectedIndex: _tab,
-                        onDestinationSelected: (i) => setState(() => _tab = i),
+                        onDestinationSelected: (i) {
+                          setState(() => _tab = i);
+                          _refreshConfig();
+                        },
                         destinations: [
                           const NavigationDestination(
                             icon: Icon(Icons.directions_bus_outlined),
@@ -177,6 +212,7 @@ class _AccountTab extends StatefulWidget {
   final PublicAppConfig? config;
   final ValueChanged<UserProfile> onAuthed;
   final VoidCallback onLogout;
+  final Future<void> Function()? onRefreshConfig;
 
   const _AccountTab({
     required this.api,
@@ -184,6 +220,7 @@ class _AccountTab extends StatefulWidget {
     required this.config,
     required this.onAuthed,
     required this.onLogout,
+    this.onRefreshConfig,
   });
 
   @override
@@ -443,7 +480,11 @@ class _AccountTabState extends State<_AccountTab> {
       backgroundColor: CafaasTheme.surface,
       body: RefreshIndicator(
         onRefresh: () async {
-          await Future.wait([_refreshProfile(), _checkServer()]);
+          await Future.wait([
+            _refreshProfile(),
+            _checkServer(),
+            if (widget.onRefreshConfig != null) widget.onRefreshConfig!(),
+          ]);
         },
         child: ListView(
           padding: EdgeInsets.zero,
@@ -637,8 +678,11 @@ class _AccountTabState extends State<_AccountTab> {
                           leading: const Icon(Icons.support_agent_rounded, color: CafaasTheme.primary),
                           title: const Text('Xarunta Caawinta CAFAAS', style: TextStyle(fontWeight: FontWeight.w700)),
                           subtitle: Text(
-                            '${widget.config?.supportPhone ?? '+252619232487'} • ${widget.config?.supportEmail ?? 'support@cafaas.so'}',
+                            'Tel: ${widget.config?.supportPhone ?? '+252619232487'}\n'
+                            'WhatsApp: ${widget.config?.supportWhatsapp ?? '+252619232487'}\n'
+                            '${widget.config?.supportEmail ?? 'support@cafaas.so'}',
                           ),
+                          isThreeLine: true,
                         ),
                       ],
                     ),

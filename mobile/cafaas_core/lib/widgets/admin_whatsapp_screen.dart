@@ -15,12 +15,14 @@ class AdminWhatsappScreen extends StatefulWidget {
   final CafaasApiClient api;
   final PublicAppConfig? config;
   final VoidCallback? onLogout;
+  final VoidCallback? onRefreshConfig;
 
   const AdminWhatsappScreen({
     super.key,
     required this.api,
     this.config,
     this.onLogout,
+    this.onRefreshConfig,
   });
 
   @override
@@ -36,7 +38,11 @@ class _AdminWhatsappScreenState extends State<AdminWhatsappScreen> {
   String _senderPhone = '+252619232487';
   String _mode = 'admin_queue';
   bool _cloudConfigured = false;
+  bool _ultramsgConfigured = false;
+  bool _greenConfigured = false;
+  bool _evolutionConfigured = false;
   bool _webhookConfigured = false;
+  bool _testingGateway = false;
   List<WhatsappOutboxItem> _items = [];
   Map<String, dynamic> _metrics = {};
   int _lastPendingCount = 0;
@@ -86,6 +92,9 @@ class _AdminWhatsappScreenState extends State<AdminWhatsappScreen> {
         _senderPhone = (wa['senderPhone'] ?? '+252619232487').toString();
         _mode = (wa['mode'] ?? 'admin_queue').toString();
         _cloudConfigured = wa['cloudApiConfigured'] == true;
+        _ultramsgConfigured = wa['ultramsgConfigured'] == true;
+        _greenConfigured = wa['greenApiConfigured'] == true;
+        _evolutionConfigured = wa['evolutionConfigured'] == true;
         _webhookConfigured = wa['webhookConfigured'] == true;
         _metrics = (ov['metrics'] as Map<String, dynamic>?) ?? {};
         _lastPendingCount = pendingCount;
@@ -106,6 +115,46 @@ class _AdminWhatsappScreenState extends State<AdminWhatsappScreen> {
     } finally {
       _refreshing = false;
       if (mounted && _loading) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _testGateway() async {
+    setState(() => _testingGateway = true);
+    try {
+      final res = await widget.api.testWhatsappGateway(toPhone: _senderPhone);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          backgroundColor: res['ok'] == true ? const Color(0xFF15803D) : CafaasTheme.ink,
+          content: Text((res['message'] ?? 'Tijaabada way dhammaatay.').toString()),
+        ),
+      );
+      _load();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(backgroundColor: CafaasTheme.danger, content: Text(e.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _testingGateway = false);
+    }
+  }
+
+  String _modePillLabel() {
+    switch (_mode) {
+      case 'ultramsg':
+        return 'UltraMsg (${_ultramsgConfigured ? 'Auto ✓' : 'Missing Key'})';
+      case 'greenapi':
+        return 'Green API (${_greenConfigured ? 'Auto ✓' : 'Missing Key'})';
+      case 'evolution':
+        return 'Evolution (${_evolutionConfigured ? 'Auto ✓' : 'Missing Key'})';
+      case 'cloud_api':
+        return 'Cloud API (${_cloudConfigured ? 'Auto ✓' : 'Missing Key'})';
+      case 'webhook':
+        return 'Webhook (${_webhookConfigured ? 'Auto ✓' : 'Missing URL'})';
+      default:
+        return 'Admin Queue (6s)';
     }
   }
 
@@ -273,13 +322,29 @@ class _AdminWhatsappScreenState extends State<AdminWhatsappScreen> {
                       _HeaderPill(icon: Icons.chat_rounded, label: 'WhatsApp: $_senderPhone'),
                       _HeaderPill(
                         icon: Icons.sync_rounded,
-                        label: _mode == 'admin_queue'
-                            ? 'Live Queue (6s)'
-                            : _mode == 'cloud_api'
-                                ? 'Cloud API (${_cloudConfigured ? 'Active' : 'Missing Key'})'
-                                : 'Webhook (${_webhookConfigured ? 'Active' : 'Missing URL'})',
+                        label: _modePillLabel(),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    height: 36,
+                    child: OutlinedButton.icon(
+                      onPressed: _testingGateway ? null : _testGateway,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        side: BorderSide(color: Colors.white.withValues(alpha: 0.45)),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                      ),
+                      icon: _testingGateway
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                            )
+                          : const Icon(Icons.bolt_rounded, size: 16),
+                      label: Text(_testingGateway ? 'Tijaabinayaa...' : 'Tijaabi Auto-Send'),
+                    ),
                   ),
                   const SizedBox(height: 14),
                   Row(

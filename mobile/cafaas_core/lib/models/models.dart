@@ -68,8 +68,8 @@ class PublicAppConfig {
     return PublicAppConfig(
       appName: (j['appName'] ?? 'CAFAAS').toString(),
       tagline: (j['tagline'] ?? '').toString(),
-      supportPhone: (j['supportPhone'] ?? '+252615000100').toString(),
-      supportWhatsapp: (j['supportWhatsapp'] ?? '+252615000100').toString(),
+      supportPhone: (j['supportPhone'] ?? '+252619232487').toString(),
+      supportWhatsapp: (j['supportWhatsapp'] ?? '+252619232487').toString(),
       supportEmail: (j['supportEmail'] ?? 'support@cafaas.so').toString(),
       officeAddress: (j['officeAddress'] ?? '').toString(),
       driverOnboardingMessage: (j['driverOnboardingMessage'] ?? '').toString(),
@@ -101,6 +101,36 @@ class PublicAppConfig {
       whatsappMode: (j['whatsappMode'] ?? 'admin_queue').toString(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'appName': appName,
+        'tagline': tagline,
+        'supportPhone': supportPhone,
+        'supportWhatsapp': supportWhatsapp,
+        'supportEmail': supportEmail,
+        'officeAddress': officeAddress,
+        'driverOnboardingMessage': driverOnboardingMessage,
+        'rebooking': {
+          'addonEnabled': addonEnabled,
+          'addonFeeType': addonFeeType,
+          'addonFeeValue': addonFeeValue,
+          'noShowPenaltyPercent': noShowPenaltyPercent,
+          'rebookWindowHours': rebookWindowHours,
+        },
+        'booking': {
+          'checkinMinutesBefore': checkinMinutesBefore,
+          'maxBaggageKg': maxBaggageKg,
+        },
+        'defaultTicketTerms': defaultTicketTerms,
+        'paymentFlowMode': paymentFlowMode,
+        'paymentReceiverPhone': paymentReceiverPhone,
+        'paymentReceiverName': paymentReceiverName,
+        'paymentUssdTemplates': paymentUssdTemplates,
+        'enabledPaymentProviders': enabledPaymentProviders,
+        'whatsappOtpEnabled': whatsappOtpEnabled,
+        'whatsappSenderPhone': whatsappSenderPhone,
+        'whatsappMode': whatsappMode,
+      };
 }
 
 class WhatsappOutboxItem {

@@ -3,6 +3,14 @@ import { getDb } from '../db/database.js';
 import { normalizePhone, randomId } from '../utils/crypto.js';
 import { getSettingString } from './settings.js';
 
+export type WhatsappMode =
+  | 'admin_queue'
+  | 'cloud_api'
+  | 'ultramsg'
+  | 'greenapi'
+  | 'evolution'
+  | 'webhook';
+
 export interface WhatsappOutboxRow {
   id: string;
   to_phone: string;
@@ -32,16 +40,40 @@ export function scrubOtpFromText(text: string): string {
   return text.replace(/\b\d{6}\b/g, '••••••');
 }
 
-export function getActiveWhatsappMode(): 'admin_queue' | 'cloud_api' | 'webhook' {
+export function getActiveWhatsappMode(): WhatsappMode {
   const raw = getSettingString('whatsapp_mode', config.whatsapp.defaultMode);
-  if (raw === 'cloud_api' || raw === 'webhook') return raw;
+  if (
+    raw === 'cloud_api' ||
+    raw === 'ultramsg' ||
+    raw === 'greenapi' ||
+    raw === 'evolution' ||
+    raw === 'webhook'
+  ) {
+    return raw;
+  }
   return 'admin_queue';
 }
 
+export function getWhatsappGatewayStatus() {
+  return {
+    mode: getActiveWhatsappMode(),
+    senderPhone: getWhatsappSenderPhone(),
+    cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
+    ultramsgConfigured: Boolean(config.whatsapp.ultramsgInstanceId && config.whatsapp.ultramsgToken),
+    greenApiConfigured: Boolean(config.whatsapp.greenApiInstanceId && config.whatsapp.greenApiToken),
+    evolutionConfigured: Boolean(
+      config.whatsapp.evolutionBaseUrl &&
+        config.whatsapp.evolutionInstance &&
+        config.whatsapp.evolutionApiKey,
+    ),
+    webhookConfigured: Boolean(config.whatsapp.webhookUrl),
+  };
+}
+
 export function getWhatsappSenderPhone(): string {
-  return normalizePhone(
-    getSettingString('whatsapp_sender_phone', config.whatsapp.senderPhone),
-  );
+  const configured = getSettingString('whatsapp_sender_phone', '').trim();
+  const supportWa = getSettingString('support_whatsapp', '').trim();
+  return normalizePhone(configured || supportWa || config.whatsapp.senderPhone);
 }
 
 export function expireOldWhatsappOtps(): number {
@@ -86,6 +118,220 @@ export function scrubPendingWhatsappOtps(toPhone: string, purpose: string): void
   }
 }
 
+interface DispatchResult {
+  handled: boolean;
+  status: 'SENT' | 'FAILED' | 'PENDING';
+  externalId: string | null;
+  errorMessage: string | null;
+}
+
+/**
+ * Dispatches a WhatsApp text message automatically (zero-tap) via whichever
+ * server-side gateway is configured in `whatsapp_mode` + environment variables.
+ */
+async function dispatchViaGateway(params: {
+  mode: WhatsappMode;
+  fromPhone: string;
+  toPhone: string;
+  recipientName?: string | null;
+  purpose: string;
+  message: string;
+}): Promise<DispatchResult> {
+  const toDigits = params.toPhone.replace(/\D/g, '');
+  const appName = getSettingString('app_name', 'CAFAAS');
+
+  try {
+    // 1) Official Meta WhatsApp Cloud API
+    if (
+      params.mode === 'cloud_api' &&
+      config.whatsapp.phoneNumberId &&
+      config.whatsapp.accessToken
+    ) {
+      const url = `${config.whatsapp.cloudApiUrl.replace(/\/+$/, '')}/${config.whatsapp.phoneNumberId}/messages`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${config.whatsapp.accessToken}`,
+        },
+        body: JSON.stringify({
+          messaging_product: 'whatsapp',
+          to: toDigits,
+          type: 'text',
+          text: { body: params.message },
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        messages?: Array<{ id?: string }>;
+        error?: { message?: string };
+      };
+      if (res.ok) {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: json.messages?.[0]?.id ?? `WA-CLOUD-${Date.now()}`,
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: json.error?.message ?? `Cloud API HTTP ${res.status}`,
+      };
+    }
+
+    // 2) UltraMsg (link personal +252619232487 via QR code -> zero-tap send!)
+    if (
+      params.mode === 'ultramsg' &&
+      config.whatsapp.ultramsgInstanceId &&
+      config.whatsapp.ultramsgToken
+    ) {
+      const url = `https://api.ultramsg.com/${config.whatsapp.ultramsgInstanceId}/messages/chat`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: config.whatsapp.ultramsgToken,
+          to: params.toPhone,
+          body: params.message,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { id?: string | number; sent?: string; error?: string };
+      if (res.ok && String(json.sent ?? 'true') !== 'false') {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: String(json.id ?? `UM-${Date.now()}`),
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: json.error ?? `UltraMsg HTTP ${res.status}`,
+      };
+    }
+
+    // 3) Green API (link personal +252619232487 via QR code -> zero-tap send!)
+    if (
+      params.mode === 'greenapi' &&
+      config.whatsapp.greenApiInstanceId &&
+      config.whatsapp.greenApiToken
+    ) {
+      const base = config.whatsapp.greenApiUrl.replace(/\/+$/, '');
+      const url = `${base}/waInstance${config.whatsapp.greenApiInstanceId}/sendMessage/${config.whatsapp.greenApiToken}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          chatId: `${toDigits}@c.us`,
+          message: params.message,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { idMessage?: string; message?: string };
+      if (res.ok && json.idMessage) {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: json.idMessage,
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: json.message ?? `Green API HTTP ${res.status}`,
+      };
+    }
+
+    // 4) Evolution API (self-hosted QR-linked WhatsApp gateway -> zero-tap send!)
+    if (
+      params.mode === 'evolution' &&
+      config.whatsapp.evolutionBaseUrl &&
+      config.whatsapp.evolutionInstance &&
+      config.whatsapp.evolutionApiKey
+    ) {
+      const base = config.whatsapp.evolutionBaseUrl.replace(/\/+$/, '');
+      const url = `${base}/message/sendText/${encodeURIComponent(config.whatsapp.evolutionInstance)}`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: config.whatsapp.evolutionApiKey,
+        },
+        body: JSON.stringify({
+          number: toDigits,
+          text: params.message,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as { key?: { id?: string }; message?: string };
+      if (res.ok) {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: json.key?.id ?? `EVO-${Date.now()}`,
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: json.message ?? `Evolution HTTP ${res.status}`,
+      };
+    }
+
+    // 5) Generic HTTP Webhook Gateway
+    if (params.mode === 'webhook' && config.whatsapp.webhookUrl) {
+      const res = await fetch(config.whatsapp.webhookUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(config.whatsapp.webhookToken
+            ? { Authorization: `Bearer ${config.whatsapp.webhookToken}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          from: params.fromPhone,
+          to: params.toPhone,
+          toDigits,
+          recipientName: params.recipientName ?? null,
+          purpose: params.purpose,
+          message: params.message,
+          appName,
+        }),
+      });
+      const txt = await res.text();
+      if (res.ok) {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: `WA-WH-${Date.now()}`,
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: `Webhook HTTP ${res.status}: ${txt.slice(0, 200)}`,
+      };
+    }
+  } catch (err) {
+    return {
+      handled: true,
+      status: 'FAILED',
+      externalId: null,
+      errorMessage: err instanceof Error ? err.message : 'WhatsApp gateway error',
+    };
+  }
+
+  return { handled: false, status: 'PENDING', externalId: null, errorMessage: null };
+}
+
 export async function sendWhatsAppOtp(params: {
   toPhone: string;
   recipientName?: string | null;
@@ -125,97 +371,22 @@ export async function sendWhatsAppOtp(params: {
   const otpMasked = `${params.code.slice(0, 2)}••••`;
   const waLink = buildWaMeLink(toPhone, message);
 
-  let status: WhatsappOutboxRow['status'] = 'PENDING';
-  let externalId: string | null = null;
-  let errorMessage: string | null = null;
-  let storedMessage = message;
-  let storedWaLink: string | null = waLink;
-  let dispatchedAt: string | null = null;
+  const dispatched = await dispatchViaGateway({
+    mode,
+    fromPhone,
+    toPhone,
+    recipientName: params.recipientName ?? null,
+    purpose: params.purpose,
+    message,
+  });
 
-  // 1) Official Meta WhatsApp Cloud API (zero-tap automatic server send)
-  if (
-    mode === 'cloud_api' &&
-    config.whatsapp.phoneNumberId &&
-    config.whatsapp.accessToken
-  ) {
-    try {
-      const toDigits = toPhone.replace(/\D/g, '');
-      const url = `${config.whatsapp.cloudApiUrl.replace(/\/+$/, '')}/${config.whatsapp.phoneNumberId}/messages`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.whatsapp.accessToken}`,
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: toDigits,
-          type: 'text',
-          text: { body: message },
-        }),
-      });
-      const json = (await res.json().catch(() => ({}))) as {
-        messages?: Array<{ id?: string }>;
-        error?: { message?: string };
-      };
-      if (res.ok) {
-        status = 'SENT';
-        externalId = json.messages?.[0]?.id ?? `WA-CLOUD-${Date.now()}`;
-        dispatchedAt = nowIso;
-        storedMessage = scrubOtpFromText(message);
-        storedWaLink = null;
-      } else {
-        status = 'FAILED';
-        errorMessage = json.error?.message ?? `Cloud API HTTP ${res.status}`;
-      }
-    } catch (err) {
-      status = 'FAILED';
-      errorMessage = err instanceof Error ? err.message : 'WhatsApp Cloud API error';
-    }
-  }
-  // 2) Linked personal-number HTTP Webhook Gateway (UltraMsg / Green API / Evolution API / custom)
-  else if (mode === 'webhook' && config.whatsapp.webhookUrl) {
-    try {
-      const res = await fetch(config.whatsapp.webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(config.whatsapp.webhookToken
-            ? { Authorization: `Bearer ${config.whatsapp.webhookToken}` }
-            : {}),
-        },
-        body: JSON.stringify({
-          from: fromPhone,
-          to: toPhone,
-          toDigits: toPhone.replace(/\D/g, ''),
-          recipientName: params.recipientName ?? null,
-          purpose: params.purpose,
-          message,
-          appName,
-        }),
-      });
-      const txt = await res.text();
-      if (res.ok) {
-        status = 'SENT';
-        externalId = `WA-WH-${Date.now()}`;
-        dispatchedAt = nowIso;
-        storedMessage = scrubOtpFromText(message);
-        storedWaLink = null;
-      } else {
-        status = 'FAILED';
-        errorMessage = `Webhook HTTP ${res.status}: ${txt.slice(0, 200)}`;
-      }
-    } catch (err) {
-      status = 'FAILED';
-      errorMessage = err instanceof Error ? err.message : 'WhatsApp webhook error';
-    }
-  }
-  // 3) Admin Queue (Admin's mobile app / web panel dispatches personally from +252619232487)
-  else {
-    status = 'PENDING';
-    if (config.nodeEnv !== 'test') {
-      console.log(`[CAFAAS WA OTP QUEUED:${fromPhone}] -> ${toPhone} (${params.purpose})`);
-    }
+  const status = dispatched.handled ? dispatched.status : 'PENDING';
+  const storedMessage = status === 'SENT' ? scrubOtpFromText(message) : message;
+  const storedWaLink = status === 'SENT' ? null : waLink;
+  const dispatchedAt = status === 'SENT' ? nowIso : null;
+
+  if (!dispatched.handled && config.nodeEnv !== 'test') {
+    console.log(`[CAFAAS WA OTP QUEUED:${fromPhone}] -> ${toPhone} (${params.purpose})`);
   }
 
   db.prepare(
@@ -233,8 +404,8 @@ export async function sendWhatsAppOtp(params: {
     mode,
     status,
     storedWaLink,
-    externalId,
-    errorMessage,
+    dispatched.externalId,
+    dispatched.errorMessage,
     dispatchedAt,
     expiresAt,
     nowIso,
@@ -251,7 +422,7 @@ export async function sendWhatsAppNotice(params: {
   recipientName?: string | null;
   purpose: string;
   message: string;
-}): Promise<void> {
+}): Promise<WhatsappOutboxRow> {
   const db = getDb();
   const id = randomId();
   const toPhone = normalizePhone(params.toPhone);
@@ -260,70 +431,17 @@ export async function sendWhatsAppNotice(params: {
   const nowIso = new Date().toISOString();
   const waLink = buildWaMeLink(toPhone, params.message);
 
-  let status: WhatsappOutboxRow['status'] = 'PENDING';
-  let externalId: string | null = null;
-  let errorMessage: string | null = null;
-  let dispatchedAt: string | null = null;
+  const dispatched = await dispatchViaGateway({
+    mode,
+    fromPhone,
+    toPhone,
+    recipientName: params.recipientName ?? null,
+    purpose: params.purpose,
+    message: params.message,
+  });
 
-  if (mode === 'cloud_api' && config.whatsapp.phoneNumberId && config.whatsapp.accessToken) {
-    try {
-      const url = `${config.whatsapp.cloudApiUrl.replace(/\/+$/, '')}/${config.whatsapp.phoneNumberId}/messages`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.whatsapp.accessToken}`,
-        },
-        body: JSON.stringify({
-          messaging_product: 'whatsapp',
-          to: toPhone.replace(/\D/g, ''),
-          type: 'text',
-          text: { body: params.message },
-        }),
-      });
-      if (res.ok) {
-        status = 'SENT';
-        externalId = `WA-CLOUD-${Date.now()}`;
-        dispatchedAt = nowIso;
-      } else {
-        status = 'FAILED';
-        errorMessage = `HTTP ${res.status}`;
-      }
-    } catch (err) {
-      status = 'FAILED';
-      errorMessage = err instanceof Error ? err.message : 'Cloud API error';
-    }
-  } else if (mode === 'webhook' && config.whatsapp.webhookUrl) {
-    try {
-      const res = await fetch(config.whatsapp.webhookUrl, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(config.whatsapp.webhookToken
-            ? { Authorization: `Bearer ${config.whatsapp.webhookToken}` }
-            : {}),
-        },
-        body: JSON.stringify({
-          from: fromPhone,
-          to: toPhone,
-          toDigits: toPhone.replace(/\D/g, ''),
-          purpose: params.purpose,
-          message: params.message,
-        }),
-      });
-      if (res.ok) {
-        status = 'SENT';
-        externalId = `WA-WH-${Date.now()}`;
-        dispatchedAt = nowIso;
-      } else {
-        status = 'FAILED';
-        errorMessage = `HTTP ${res.status}`;
-      }
-    } catch (err) {
-      status = 'FAILED';
-      errorMessage = err instanceof Error ? err.message : 'Webhook error';
-    }
-  }
+  const status = dispatched.handled ? dispatched.status : 'PENDING';
+  const dispatchedAt = status === 'SENT' ? nowIso : null;
 
   db.prepare(
     `INSERT INTO whatsapp_outbox
@@ -339,10 +457,14 @@ export async function sendWhatsAppNotice(params: {
     mode,
     status,
     status === 'PENDING' ? waLink : null,
-    externalId,
-    errorMessage,
+    dispatched.externalId,
+    dispatched.errorMessage,
     dispatchedAt,
     nowIso,
     nowIso,
   );
+
+  return db
+    .prepare('SELECT * FROM whatsapp_outbox WHERE id = ?')
+    .get(id) as unknown as WhatsappOutboxRow;
 }

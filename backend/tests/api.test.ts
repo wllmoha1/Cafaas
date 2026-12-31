@@ -657,5 +657,31 @@ describe('CAFAAS API End-to-End', () => {
         newPassword: 'Passenger2026!',
       }),
     });
+
+    // Verify gateway status flags, test endpoint, and live support_whatsapp config sync
+    const waTest = await api('/api/admin/whatsapp/test', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ toPhone: '+252619232487' }),
+    });
+    assert.equal(waTest.status, 200);
+    assert.equal(waTest.data.status, 'PENDING');
+    assert.equal(outboxAfter.data.ultramsgConfigured, false);
+    assert.equal(outboxAfter.data.greenApiConfigured, false);
+    assert.equal(outboxAfter.data.evolutionConfigured, false);
+
+    const updSupport = await api('/api/admin/settings', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ settings: { support_whatsapp: '+252617778899' } }),
+    });
+    assert.equal(updSupport.status, 200);
+    const liveCfg = await api('/api/config');
+    assert.equal(liveCfg.data.supportWhatsapp, '+252617778899');
+    await api('/api/admin/settings/support_whatsapp', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ value: '+252619232487' }),
+    });
   });
 });

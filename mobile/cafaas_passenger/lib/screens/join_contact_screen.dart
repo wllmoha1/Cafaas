@@ -6,12 +6,14 @@ class JoinContactScreen extends StatefulWidget {
   final CafaasApiClient api;
   final PublicAppConfig? config;
   final ValueChanged<UserProfile>? onDriverApplied;
+  final Future<void> Function()? onRefreshConfig;
 
   const JoinContactScreen({
     super.key,
     required this.api,
     this.config,
     this.onDriverApplied,
+    this.onRefreshConfig,
   });
 
   @override
@@ -75,12 +77,26 @@ class _JoinContactScreenState extends State<JoinContactScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final phone = widget.config?.supportPhone ?? '+252615000100';
-    final wa = (widget.config?.supportWhatsapp ?? '+252615000100').replaceAll(RegExp(r'[^\d]'), '');
+    final phone = widget.config?.supportPhone ?? '+252619232487';
+    final waRaw = widget.config?.supportWhatsapp ?? phone;
+    final wa = waRaw.replaceAll(RegExp(r'[^\d]'), '');
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Ku Biir Darawalada & La Xiriir CAFAAS')),
-      body: ListView(
+      appBar: AppBar(
+        title: const Text('Ku Biir Darawalada & La Xiriir CAFAAS'),
+        actions: [
+          IconButton(
+            onPressed: () => widget.onRefreshConfig?.call(),
+            icon: const Icon(Icons.refresh_rounded),
+            tooltip: 'Cusbooneysii xogta server-ka',
+          ),
+        ],
+      ),
+      body: RefreshIndicator(
+        onRefresh: () async {
+          if (widget.onRefreshConfig != null) await widget.onRefreshConfig!();
+        },
+        child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
           Card(
@@ -129,8 +145,10 @@ class _JoinContactScreenState extends State<JoinContactScreen> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  Text('Tel: $phone  •  Email: ${widget.config?.supportEmail ?? 'support@cafaas.so'}',
-                      style: const TextStyle(fontSize: 12, color: CafaasTheme.muted)),
+                  Text(
+                    'Tel: $phone  •  WhatsApp: $waRaw\nEmail: ${widget.config?.supportEmail ?? 'support@cafaas.so'}',
+                    style: const TextStyle(fontSize: 12, color: CafaasTheme.muted, height: 1.4),
+                  ),
                 ],
               ),
             ),
@@ -213,6 +231,7 @@ class _JoinContactScreenState extends State<JoinContactScreen> {
             ),
           ),
         ],
+        ),
       ),
     );
   }

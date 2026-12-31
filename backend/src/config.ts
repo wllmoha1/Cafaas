@@ -39,12 +39,23 @@ export const config = {
     defaultMode: (process.env.WHATSAPP_MODE ?? 'admin_queue') as
       | 'admin_queue'
       | 'cloud_api'
+      | 'ultramsg'
+      | 'greenapi'
+      | 'evolution'
       | 'webhook',
     senderPhone: process.env.WHATSAPP_SENDER_PHONE ?? '+252619232487',
     cloudApiUrl:
       process.env.WHATSAPP_CLOUD_API_URL ?? 'https://graph.facebook.com/v21.0',
     phoneNumberId: process.env.WHATSAPP_PHONE_NUMBER_ID ?? '',
     accessToken: process.env.WHATSAPP_ACCESS_TOKEN ?? '',
+    ultramsgInstanceId: process.env.ULTRAMSG_INSTANCE_ID ?? '',
+    ultramsgToken: process.env.ULTRAMSG_TOKEN ?? '',
+    greenApiInstanceId: process.env.GREEN_API_INSTANCE_ID ?? '',
+    greenApiToken: process.env.GREEN_API_TOKEN ?? '',
+    greenApiUrl: process.env.GREEN_API_URL ?? 'https://api.green-api.com',
+    evolutionBaseUrl: process.env.EVOLUTION_API_URL ?? '',
+    evolutionInstance: process.env.EVOLUTION_INSTANCE ?? '',
+    evolutionApiKey: process.env.EVOLUTION_API_KEY ?? '',
     webhookUrl: process.env.WHATSAPP_WEBHOOK_URL ?? '',
     webhookToken: process.env.WHATSAPP_WEBHOOK_TOKEN ?? '',
   },

@@ -9,6 +9,7 @@ class HomeScreen extends StatefulWidget {
   final ValueChanged<UserProfile> onUserChanged;
   final VoidCallback onOpenJoin;
   final VoidCallback onOpenTickets;
+  final Future<void> Function()? onRefreshConfig;
 
   const HomeScreen({
     super.key,
@@ -18,6 +19,7 @@ class HomeScreen extends StatefulWidget {
     required this.onUserChanged,
     required this.onOpenJoin,
     required this.onOpenTickets,
+    this.onRefreshConfig,
   });
 
   @override
@@ -54,6 +56,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final results = await Future.wait([
         widget.api.getRoutes(),
         widget.api.searchTrips(origin: _origin.text, destination: _dest.text),
+        if (widget.onRefreshConfig != null) widget.onRefreshConfig!(),
       ]);
       if (mounted) {
         setState(() {

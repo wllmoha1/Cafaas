@@ -17,8 +17,10 @@ import { fetchExpandedTicket } from './tickets.js';
 import {
   expireOldWhatsappOtps,
   getActiveWhatsappMode,
+  getWhatsappGatewayStatus,
   getWhatsappSenderPhone,
   scrubOtpFromText,
+  sendWhatsAppNotice,
 } from '../services/whatsapp.js';
 import { config } from '../config.js';
 
@@ -147,12 +149,7 @@ adminRouter.get('/bootstrap', (req, res) => {
         )
         .all();
     })(),
-    whatsappMeta: {
-      mode: getActiveWhatsappMode(),
-      senderPhone: getWhatsappSenderPhone(),
-      cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
-      webhookConfigured: Boolean(config.whatsapp.webhookUrl),
-    },
+    whatsappMeta: getWhatsappGatewayStatus(),
     messages: db.prepare('SELECT * FROM driver_contact_messages ORDER BY created_at DESC LIMIT 200').all(),
     rebookLogs: db
       .prepare(
@@ -1002,10 +999,36 @@ adminRouter.get('/whatsapp/outbox', (_req, res) => {
   res.json({
     items,
     pendingCount,
-    mode: getActiveWhatsappMode(),
-    senderPhone: getWhatsappSenderPhone(),
-    cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
-    webhookConfigured: Boolean(config.whatsapp.webhookUrl),
+    ...getWhatsappGatewayStatus(),
+  });
+});
+
+adminRouter.post('/whatsapp/test', async (req, res) => {
+  const toPhone = String(req.body?.toPhone ?? getWhatsappSenderPhone()).trim();
+  if (toPhone.replace(/\D/g, '').length < 7) {
+    res.status(400).json({ error: 'Fadlan geli lambar WhatsApp oo sax ah.' });
+    return;
+  }
+  const appName = getSettingString('app_name', 'CAFAAS');
+  const row = await sendWhatsAppNotice({
+    toPhone,
+    recipientName: 'Tijaabo Admin',
+    purpose: 'admin_test',
+    message: `${appName}: Tijaabo toos ah oo WhatsApp Gateway ah (${getActiveWhatsappMode()}). Haddii aad fariintan heshay, OTP-yada si 100% otomaatig ah ayay u baxayaan!`,
+  });
+  res.json({
+    ok: row.status === 'SENT',
+    status: row.status,
+    mode: row.delivery_mode,
+    senderPhone: row.from_phone,
+    error: row.error_message,
+    waLink: row.wa_link,
+    message:
+      row.status === 'SENT'
+        ? `Fariinta tijaabada ah si otomaatig ah ayaa loogu diray ${row.to_phone}!`
+        : row.status === 'PENDING'
+          ? 'Gateway otomaatig ah wali lama xirin (admin_queue). Fariintu waxay ku jirtaa liiska sugaya.'
+          : `Dirista way fashilantay: ${row.error_message ?? 'error'}`,
   });
 });
 

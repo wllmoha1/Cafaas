@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:cafaas_core/cafaas_core.dart';
 import 'screens/driver_auth_screen.dart';
@@ -18,22 +19,50 @@ class CafaasDriverApp extends StatefulWidget {
   State<CafaasDriverApp> createState() => _CafaasDriverAppState();
 }
 
-class _CafaasDriverAppState extends State<CafaasDriverApp> {
+class _CafaasDriverAppState extends State<CafaasDriverApp> with WidgetsBindingObserver {
   PublicAppConfig? _config;
   bool _ready = false;
   bool _signedIn = false;
   bool _isAdmin = false;
+  Timer? _configTimer;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _init();
+    _configTimer = Timer.periodic(const Duration(seconds: 45), (_) {
+      _refreshConfig();
+    });
+  }
+
+  @override
+  void dispose() {
+    _configTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshConfig();
+    }
+  }
+
+  Future<void> _refreshConfig() async {
+    try {
+      final cfg = await widget.api.getPublicConfig();
+      if (mounted) setState(() => _config = cfg);
+    } catch (_) {}
   }
 
   Future<void> _init() async {
-    try {
-      _config = await widget.api.getPublicConfig();
-    } catch (_) {}
+    final cached = await widget.api.loadCachedConfig();
+    if (cached != null && mounted) {
+      setState(() => _config = cached);
+    }
+    await _refreshConfig();
     if (widget.api.isAuthenticated) {
       try {
         final me = await widget.api.getMe();
@@ -68,6 +97,7 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> {
                     ? AdminWhatsappScreen(
                         api: widget.api,
                         config: _config,
+                        onRefreshConfig: _refreshConfig,
                         onLogout: () async {
                           await widget.api.setToken(null);
                           if (mounted) {
@@ -81,6 +111,7 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> {
                     : DriverHomeScreen(
                         api: widget.api,
                         config: _config,
+                        onRefreshConfig: _refreshConfig,
                         onLogout: () async {
                           await widget.api.setToken(null);
                           if (mounted) setState(() => _signedIn = false);

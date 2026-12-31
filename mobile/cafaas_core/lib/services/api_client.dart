@@ -26,6 +26,7 @@ class ApiException implements Exception {
 class CafaasApiClient {
   static const _tokenKey = 'cafaas_jwt_token';
   static const _baseUrlKey = 'cafaas_base_url';
+  static const _cachedConfigKey = 'cafaas_cached_config';
   static const Duration requestTimeout = Duration(seconds: 45);
 
   String baseUrl;
@@ -243,9 +244,27 @@ class CafaasApiClient {
   }
 
   // ── Public Config & Routes ────────────────────────────────────────────
+  Future<PublicAppConfig?> loadCachedConfig() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_cachedConfigKey);
+      if (raw == null || raw.isEmpty) return null;
+      final parsed = jsonDecode(raw);
+      if (parsed is Map<String, dynamic>) {
+        return PublicAppConfig.fromJson(parsed);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<PublicAppConfig> getPublicConfig() async {
     final json = await _request('GET', '/api/config', auth: false);
-    return PublicAppConfig.fromJson(json);
+    final cfg = PublicAppConfig.fromJson(json);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_cachedConfigKey, jsonEncode(json));
+    } catch (_) {}
+    return cfg;
   }
 
   Future<List<RouteItem>> getRoutes() async {
@@ -624,4 +643,10 @@ class CafaasApiClient {
   Future<void> cancelWhatsappItem(String id) async {
     await _request('POST', '/api/admin/whatsapp/outbox/$id/cancel');
   }
+
+  Future<Map<String, dynamic>> testWhatsappGateway({String? toPhone}) => _request(
+        'POST',
+        '/api/admin/whatsapp/test',
+        body: {if (toPhone != null && toPhone.trim().isNotEmpty) 'toPhone': toPhone.trim()},
+      );
 }

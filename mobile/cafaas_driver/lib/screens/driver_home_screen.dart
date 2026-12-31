@@ -8,12 +8,14 @@ class DriverHomeScreen extends StatefulWidget {
   final CafaasApiClient api;
   final PublicAppConfig? config;
   final VoidCallback onLogout;
+  final Future<void> Function()? onRefreshConfig;
 
   const DriverHomeScreen({
     super.key,
     required this.api,
     this.config,
     required this.onLogout,
+    this.onRefreshConfig,
   });
 
   @override
@@ -34,8 +36,11 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
   Future<void> _load() async {
     setState(() => _loading = true);
     try {
-      final d = await widget.api.getDriverDashboard();
-      if (mounted) setState(() => _data = d);
+      final results = await Future.wait([
+        widget.api.getDriverDashboard(),
+        if (widget.onRefreshConfig != null) widget.onRefreshConfig!(),
+      ]);
+      if (mounted) setState(() => _data = results[0] as Map<String, dynamic>);
     } catch (_) {
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -83,7 +88,7 @@ class _DriverHomeScreenState extends State<DriverHomeScreen> {
     final status = (driver['status'] ?? 'pending').toString();
     final earnings = (driver['earnings_balance'] is num) ? (driver['earnings_balance'] as num).toDouble() : 0.0;
     final contact = (_data?['cafaasContact'] as Map<String, dynamic>?) ?? {};
-    final supportPhone = (contact['phone'] ?? widget.config?.supportPhone ?? '+252615000100').toString();
+    final supportPhone = (contact['phone'] ?? widget.config?.supportPhone ?? '+252619232487').toString();
 
     return Scaffold(
       appBar: AppBar(

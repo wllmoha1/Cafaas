@@ -277,9 +277,9 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     value: config.whatsapp.defaultMode,
     value_type: 'string',
     category: 'whatsapp',
-    label_so: 'Habka Dirista WhatsApp (admin_queue / cloud_api / webhook)',
+    label_so: 'Habka Dirista WhatsApp',
     description_so:
-      'admin_queue = ku dir gacantaada (1-tap) app-ka Admin-ka; cloud_api = Meta WhatsApp Cloud API (otomaatig buuxa); webhook = UltraMsg/Green API/Evolution gateway (otomaatig buuxa).',
+      'ultramsg / greenapi / evolution = ku xir +252619232487 QR code (100% zero-tap otomaatig); cloud_api = Meta Cloud API (rasmi & zero-tap); webhook = gateway kale; admin_queue = 1-tap gudaha app-ka Admin.',
   },
   {
     key: 'app_version',

@@ -77,13 +77,21 @@ export default function App() {
     mode: string;
     senderPhone: string;
     cloudApiConfigured: boolean;
+    ultramsgConfigured: boolean;
+    greenApiConfigured: boolean;
+    evolutionConfigured: boolean;
     webhookConfigured: boolean;
   }>({
     mode: 'admin_queue',
     senderPhone: '+252619232487',
     cloudApiConfigured: false,
+    ultramsgConfigured: false,
+    greenApiConfigured: false,
+    evolutionConfigured: false,
     webhookConfigured: false,
   });
+  const [waTestPhone, setWaTestPhone] = useState('+252619232487');
+  const [waTesting, setWaTesting] = useState(false);
   const [messages, setMessages] = useState<Array<Record<string, unknown>>>([]);
   const [rebookLogs, setRebookLogs] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
@@ -156,6 +164,9 @@ export default function App() {
           mode: string;
           senderPhone: string;
           cloudApiConfigured: boolean;
+          ultramsgConfigured: boolean;
+          greenApiConfigured: boolean;
+          evolutionConfigured: boolean;
           webhookConfigured: boolean;
         };
         messages: Array<Record<string, unknown>>;
@@ -764,6 +775,43 @@ export default function App() {
                           value={settingDraft[s.key] ?? ''}
                           onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
                         />
+                      ) : s.key === 'whatsapp_mode' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'admin_queue'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="admin_queue">admin_queue (1-tap app-ka Admin)</option>
+                          <option value="ultramsg">ultramsg (QR-linked zero-tap auto)</option>
+                          <option value="greenapi">greenapi (QR-linked zero-tap auto)</option>
+                          <option value="evolution">evolution (Self-hosted QR zero-tap auto)</option>
+                          <option value="cloud_api">cloud_api (Meta WhatsApp Cloud API)</option>
+                          <option value="webhook">webhook (Custom HTTP Gateway)</option>
+                        </select>
+                      ) : s.key === 'payment_flow_mode' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'ussd_direct'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="ussd_direct">ussd_direct (Shaashadda PIN toos)</option>
+                          <option value="waafipay_push">waafipay_push (PIN push mobil kasta / niic)</option>
+                          <option value="sandbox">sandbox (Xaqiijin degdeg tijaabo)</option>
+                        </select>
+                      ) : s.key === 'payment_mode' || s.key === 'sms_mode' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'sandbox'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="sandbox">sandbox (Tijaabo)</option>
+                          <option value="live">live (Dhab ah)</option>
+                        </select>
+                      ) : s.key === 'rebooking_addon_fee_type' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'fixed'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="fixed">fixed ($ go'an)</option>
+                          <option value="percent">percent (% boqolley)</option>
+                        </select>
                       ) : s.value_type === 'boolean' ? (
                         <select
                           value={settingDraft[s.key] ?? 'true'}
@@ -1177,17 +1225,56 @@ export default function App() {
               </div>
               <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
                 <span className="badge badge-blue">Mode: {whatsappMeta.mode}</span>
+                <span className={`badge ${whatsappMeta.ultramsgConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  UltraMsg (QR Auto): {whatsappMeta.ultramsgConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+                <span className={`badge ${whatsappMeta.greenApiConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Green API (QR Auto): {whatsappMeta.greenApiConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+                <span className={`badge ${whatsappMeta.evolutionConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Evolution (QR Auto): {whatsappMeta.evolutionConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
                 <span className={`badge ${whatsappMeta.cloudApiConfigured ? 'badge-green' : 'badge-gray'}`}>
                   Meta Cloud API: {whatsappMeta.cloudApiConfigured ? 'Diyaar' : 'Ma xirna'}
                 </span>
                 <span className={`badge ${whatsappMeta.webhookConfigured ? 'badge-green' : 'badge-gray'}`}>
-                  Webhook Gateway: {whatsappMeta.webhookConfigured ? 'Diyaar' : 'Ma xirna'}
+                  Webhook: {whatsappMeta.webhookConfigured ? 'Diyaar' : 'Ma xirna'}
                 </span>
               </div>
-              <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 0', lineHeight: 1.5 }}>
-                <strong>Admin Queue (Personal WhatsApp):</strong> Taabo <em>Dir WhatsApp</em> si aad fariinta OTP-ga uga dirto lambarkaaga <code>{whatsappMeta.senderPhone}</code>, kadibna taabo <em>La Diray ✓</em> (koodka OTP-ga isla markiiba waa la qarinayaa amni ahaan).
-                Si uu 100% <strong>zero-tap otomaatig</strong> u noqdo, geli furayaasha <code>WHATSAPP_PHONE_NUMBER_ID</code> + <code>WHATSAPP_ACCESS_TOKEN</code> (ama <code>WHATSAPP_WEBHOOK_URL</code>) gudaha Render Environment oo Settings-ka ka dhig <code>whatsapp_mode = cloud_api</code> ama <code>webhook</code>.
+              <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
+                <strong>100% Zero-Tap Auto-Send (asoona admin WhatsApp tagin):</strong> Ku xir lambarkaaga <code>{whatsappMeta.senderPhone}</code> adeeg QR-linked ah sida <strong>UltraMsg</strong> (<code>ULTRAMSG_INSTANCE_ID</code> + <code>ULTRAMSG_TOKEN</code>), <strong>Green API</strong> (<code>GREEN_API_INSTANCE_ID</code> + <code>GREEN_API_TOKEN</code>), <strong>Evolution API</strong>, ama <strong>Meta Cloud API</strong> gudaha Render Environment, kadibna Settings-ka ka dooro mode-kaas.
+                <br />
+                <strong>Admin Queue (hadda):</strong> Taabo <em>Dir WhatsApp</em> → <em>La Diray ✓</em> gudaha halkan ama app-ka Admin-ka (koodka OTP isla markiiba waa la qarinayaa).
               </p>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setWaTesting(true);
+                  try {
+                    const r = await apiFetch<{ ok: boolean; message: string }>('/api/admin/whatsapp/test', {
+                      method: 'POST',
+                      body: JSON.stringify({ toPhone: waTestPhone }),
+                    });
+                    notify(r.message, !r.ok);
+                    loadAll();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Khalad', true);
+                  } finally {
+                    setWaTesting(false);
+                  }
+                }}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <input
+                  value={waTestPhone}
+                  onChange={(e) => setWaTestPhone(e.target.value)}
+                  placeholder="+252619232487"
+                  style={{ maxWidth: 230, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1' }}
+                />
+                <button className="btn btn-primary btn-sm" type="submit" disabled={waTesting}>
+                  {waTesting ? 'Dirayaa...' : 'Tijaabi Auto-Send'}
+                </button>
+              </form>
             </div>
             <div className="panel">
               <div className="table-wrap">
