@@ -18,11 +18,11 @@ const AUTH_DIR = path.join(__dirname, 'auth_info');
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.CAFAAS_SENDER_PORT ?? 4555);
-const DEFAULT_SERVER_URL = 'https://cafaas-api.onrender.com';
+const DEFAULT_SERVER_URL = 'https://cafaas-api-production.up.railway.app';
 
 const DEFAULT_CONFIG = {
   serverUrl: DEFAULT_SERVER_URL,
-  fallbackServerUrls: [],
+  fallbackServerUrls: ['https://cafaas-api.onrender.com'],
   adminPhone: '+252610000001',
   adminName: '',
   adminToken: '',

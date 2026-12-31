@@ -1,8 +1,13 @@
 class CafaasConfig {
   CafaasConfig._();
 
-  /// Single official production server for CAFAAS.
-  static const String singleServerUrl = 'https://cafaas-api.onrender.com';
+  /// Primary production server for CAFAAS (Railway EU West — fast on all Somali networks).
+  static const String singleServerUrl = 'https://cafaas-api-production.up.railway.app';
+
+  /// Automatic fallback server(s) tried if primary ever has an outage or ISP block.
+  static const List<String> defaultFallbackUrls = [
+    'https://cafaas-api.onrender.com',
+  ];
 
   /// Optional compile-time override for automated tests or custom domain deploys.
   static const String _definedUrl = String.fromEnvironment('API_URL');
@@ -17,7 +22,7 @@ class CafaasConfig {
   }
 
   static List<String> get fallbackBaseUrls {
-    if (_definedFallbacks.trim().isEmpty) return const [];
+    if (_definedFallbacks.trim().isEmpty) return defaultFallbackUrls;
     return _definedFallbacks
         .split(',')
         .map((s) => s.trim().replaceAll(RegExp(r'/+$'), ''))

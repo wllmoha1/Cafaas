@@ -541,7 +541,7 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                     children: [
                       Icon(Icons.lock_rounded, size: 12, color: CafaasTheme.muted),
                       SizedBox(width: 5),
-                      Text('cafaas-api.onrender.com', style: TextStyle(fontSize: 11.5, color: CafaasTheme.muted, fontWeight: FontWeight.w600)),
+                      Text('cafaas-api-production.up.railway.app', style: TextStyle(fontSize: 11.5, color: CafaasTheme.muted, fontWeight: FontWeight.w600)),
                     ],
                   ),
                 ],
