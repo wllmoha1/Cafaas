@@ -16,6 +16,8 @@ import { adminRouter } from './routes/admin.js';
 
 export function createApp() {
   const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
   app.use(
     cors({
@@ -27,15 +29,22 @@ export function createApp() {
 
   // Serve CAFAAS brand assets (logo & icon)
   if (fs.existsSync(config.brandAssetsDir)) {
-    app.use('/brand', express.static(config.brandAssetsDir));
+    app.use('/brand', express.static(config.brandAssetsDir, { maxAge: '7d' }));
   }
 
-  // Health & public config (live Admin-managed settings!)
+  // Health & lightweight keep-alive ping (never cached across proxies/CDNs)
+  app.get('/api/ping', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).type('text/plain').send('ok');
+  });
+
   app.get('/api/health', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ status: 'ok', service: 'CAFAAS API', time: new Date().toISOString() });
   });
 
   app.get('/api/config', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json(getPublicConfig());
   });
 
@@ -103,8 +112,26 @@ if (isEntrypoint) {
     console.log(`CAFAAS Backend API running on http://0.0.0.0:${config.port}`);
     console.log(`CAFAAS Admin Web Panel -> http://localhost:${config.port}/admin`);
   });
+  // Keep sockets open slightly longer than reverse proxies (Cloudflare/Render/Fly/Railway)
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
   server.on('error', (err) => {
     console.error('[CAFAAS Server Error]', err);
     process.exit(1);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`[CAFAAS] ${signal} received — shutting down cleanly...`);
+    server.close(() => {
+      try {
+        getDb().close();
+      } catch {
+        // Ignore close errors
+      }
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(0), 8000).unref();
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }

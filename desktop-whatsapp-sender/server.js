@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import dns from 'node:dns';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import nodemailer from 'nodemailer';
@@ -21,6 +22,7 @@ const DEFAULT_SERVER_URL = 'https://cafaas-api.onrender.com';
 
 const DEFAULT_CONFIG = {
   serverUrl: DEFAULT_SERVER_URL,
+  fallbackServerUrls: [],
   adminPhone: '+252610000001',
   adminName: '',
   adminToken: '',
@@ -75,6 +77,24 @@ let waPhone = null;
 let waLastError = null;
 let waConnecting = false;
 let reconnectTimer = null;
+let waReconnectAttempts = 0;
+
+// Resilient DNS fallback when an ISP's local DNS drops WhatsApp/Render lookups
+const publicDnsResolver = new dns.promises.Resolver();
+publicDnsResolver.setServers(['1.1.1.1', '8.8.8.8']);
+async function verifyHostReachableDns(hostname) {
+  try {
+    await dns.promises.lookup(hostname);
+    return true;
+  } catch {
+    try {
+      const addrs = await publicDnsResolver.resolve4(hostname);
+      return Array.isArray(addrs) && addrs.length > 0;
+    } catch {
+      return false;
+    }
+  }
+}
 
 let pollBusy = false;
 let lastPollAt = null;
@@ -140,47 +160,97 @@ function buildSmtpTransporter() {
 }
 
 function formatFromAddress() {
+  const user = String(cfg.smtpUser || 'noreply@cafaas.so').trim();
   const custom = String(cfg.emailFrom || '').trim();
-  if (custom) return custom;
-  return `CAFAAS <${String(cfg.smtpUser || 'noreply@cafaas.so').trim()}>`;
+  if (!custom) return `CAFAAS <${user}>`;
+  // If user enters only a display name like "CAFAAS", wrap it with the SMTP email automatically
+  if (!custom.includes('@')) return `${custom} <${user}>`;
+  return custom;
+}
+
+function getCandidateServerUrls() {
+  const extra = Array.isArray(cfg.fallbackServerUrls) ? cfg.fallbackServerUrls : [];
+  const seen = new Set();
+  const urls = [];
+  for (const raw of [cfg.serverUrl, ...extra]) {
+    if (!raw) continue;
+    const norm = normalizeServerUrl(raw);
+    if (!seen.has(norm)) {
+      seen.add(norm);
+      urls.push(norm);
+    }
+  }
+  return urls.length > 0 ? urls : [DEFAULT_SERVER_URL];
 }
 
 async function serverFetch(apiPath, options = {}) {
-  const url = `${normalizeServerUrl(cfg.serverUrl)}${apiPath}`;
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 35_000);
-  try {
-    const res = await fetch(url, {
-      ...options,
-      signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(cfg.adminToken ? { Authorization: `Bearer ${cfg.adminToken}` } : {}),
-        ...(options.headers ?? {}),
-      },
-    });
-    const text = await res.text();
-    let json = {};
-    try {
-      json = JSON.parse(text);
-    } catch {
-      json = { error: text.slice(0, 200) };
+  const method = String(options.method || 'GET').toUpperCase();
+  const maxAttempts = method === 'GET' || apiPath.includes('/mark-') ? 3 : 1;
+  const candidates = getCandidateServerUrls();
+  let lastErr = null;
+
+  for (const root of candidates) {
+    const url = `${root}${apiPath}`;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 35_000);
+      try {
+        const res = await fetch(url, {
+          ...options,
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            ...(cfg.adminToken ? { Authorization: `Bearer ${cfg.adminToken}` } : {}),
+            ...(options.headers ?? {}),
+          },
+        });
+        const text = await res.text();
+        let json = {};
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = { error: text.slice(0, 200) };
+        }
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxAttempts) {
+          await sleep(800 * attempt);
+          continue;
+        }
+        return { ok: res.ok, status: res.status, data: json };
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          await sleep(800 * attempt);
+          continue;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
     }
-    return { ok: res.ok, status: res.status, data: json };
-  } finally {
-    clearTimeout(timer);
   }
+  throw lastErr || new Error('Lama xiriiri karo server-ka CAFAAS.');
 }
 
 // ── WhatsApp (Baileys QR Link) ───────────────────────────────────────────
-function scheduleReconnect(delayMs = 4000) {
+function scheduleReconnect(delayMs) {
   if (reconnectTimer) clearTimeout(reconnectTimer);
-  reconnectTimer = setTimeout(() => {
+  const computed =
+    delayMs !== undefined
+      ? delayMs
+      : Math.min(30_000, 3000 * Math.pow(2, Math.min(waReconnectAttempts, 4))) +
+        Math.floor(Math.random() * 1000);
+  reconnectTimer = setTimeout(async () => {
     reconnectTimer = null;
+    const reachable = await verifyHostReachableDns('web.whatsapp.com');
+    if (!reachable) {
+      waReconnectAttempts += 1;
+      waLastError = 'Internet/DNS kuma gaari karo web.whatsapp.com — sugaya shabakadda...';
+      scheduleReconnect();
+      return;
+    }
     connectWhatsApp().catch((err) => {
       addLog('error', 'whatsapp', `Dib-u-xirista WhatsApp way fashilantay: ${err.message}`);
     });
-  }, delayMs);
+  }, computed);
 }
 
 async function connectWhatsApp() {
@@ -225,6 +295,7 @@ async function connectWhatsApp() {
       }
 
       if (connection === 'open') {
+        waReconnectAttempts = 0;
         waQrDataUrl = null;
         waState = 'connected';
         waLastError = null;
@@ -241,14 +312,16 @@ async function connectWhatsApp() {
         waPhone = null;
 
         if (loggedOut) {
+          waReconnectAttempts = 0;
           waState = 'logged_out';
           waLastError = 'WhatsApp waa laga baxay (Logged out). Fadlan mar kale scan garee QR code.';
           addLog('warn', 'whatsapp', waLastError);
         } else {
+          waReconnectAttempts += 1;
           waState = 'disconnected';
           waLastError = lastDisconnect?.error?.message || `Xiriirku wuu go'ay (code ${statusCode ?? '?'})`;
           addLog('warn', 'whatsapp', `${waLastError} — dib ayaa loo xirayaa...`);
-          scheduleReconnect(5000);
+          scheduleReconnect();
         }
       }
     });

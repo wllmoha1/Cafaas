@@ -30,10 +30,30 @@ class CafaasApiClient {
   static const Duration requestTimeout = Duration(seconds: 45);
 
   String baseUrl;
+  final List<String> _candidateUrls;
+  final http.Client _httpClient = http.Client();
   String? _token;
 
-  CafaasApiClient({String? baseUrl})
-      : baseUrl = _normalizeBaseUrl(baseUrl ?? CafaasConfig.defaultBaseUrl);
+  CafaasApiClient({String? baseUrl, List<String>? fallbackUrls})
+      : baseUrl = _normalizeBaseUrl(baseUrl ?? CafaasConfig.defaultBaseUrl),
+        _candidateUrls = _buildCandidates(
+          baseUrl ?? CafaasConfig.defaultBaseUrl,
+          fallbackUrls ?? CafaasConfig.fallbackBaseUrls,
+        );
+
+  static List<String> _buildCandidates(String primary, List<String> fallbacks) {
+    final seen = <String>{};
+    final list = <String>[];
+    for (final u in [primary, ...fallbacks]) {
+      final norm = _normalizeBaseUrl(u);
+      if (seen.add(norm)) list.add(norm);
+    }
+    return list;
+  }
+
+  void dispose() {
+    _httpClient.close();
+  }
 
   static String _normalizeBaseUrl(String raw) {
     var trimmed = raw.trim().replaceAll(RegExp(r'/+$'), '');
@@ -99,71 +119,35 @@ class CafaasApiClient {
     );
   }
 
-  Future<Map<String, dynamic>> _request(
-    String method,
-    String path, {
+  Future<Map<String, dynamic>> _executeHttpOnce({
+    required String method,
+    required Uri uri,
+    required Map<String, String> headers,
     Map<String, dynamic>? body,
-    bool auth = true,
-    String? overrideBaseUrl,
-    Duration? timeout,
+    required Duration limit,
   }) async {
-    final root = overrideBaseUrl != null ? _normalizeBaseUrl(overrideBaseUrl) : baseUrl;
-    final Uri uri;
-    try {
-      uri = Uri.parse('$root$path');
-    } catch (_) {
-      throw ApiException('Cinwaanka server-ku ma saxna: $root', 400);
-    }
-
-    final headers = <String, String>{
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      if (auth && _token != null) 'Authorization': 'Bearer $_token',
-    };
-
     http.Response res;
-    try {
-      final limit = timeout ?? requestTimeout;
-      switch (method) {
-        case 'GET':
-          res = await http.get(uri, headers: headers).timeout(limit);
-          break;
-        case 'POST':
-          res = await http
-              .post(uri, headers: headers, body: jsonEncode(body ?? {}))
-              .timeout(limit);
-          break;
-        case 'PATCH':
-          res = await http
-              .patch(uri, headers: headers, body: jsonEncode(body ?? {}))
-              .timeout(limit);
-          break;
-        case 'PUT':
-          res = await http
-              .put(uri, headers: headers, body: jsonEncode(body ?? {}))
-              .timeout(limit);
-          break;
-        default:
-          throw ApiException('Unsupported HTTP method $method', 500);
-      }
-    } on TimeoutException {
-      throw ApiException(
-        'Server-ku ($root) waqtigii loogu talagalay kuma soo jawaabin. Hubi internet-kaaga ama cinwaanka server-ka.',
-        408,
-        isNetworkError: true,
-      );
-    } on SocketException {
-      throw ApiException(
-        'Lama xiriiri karo server-ka ($root). Hubi Wi-Fi/internet-kaaga iyo in server-ku shidan yahay.',
-        0,
-        isNetworkError: true,
-      );
-    } on http.ClientException catch (e) {
-      throw ApiException(
-        'Khalad shabakad: ${e.message}',
-        0,
-        isNetworkError: true,
-      );
+    switch (method) {
+      case 'GET':
+        res = await _httpClient.get(uri, headers: headers).timeout(limit);
+        break;
+      case 'POST':
+        res = await _httpClient
+            .post(uri, headers: headers, body: jsonEncode(body ?? {}))
+            .timeout(limit);
+        break;
+      case 'PATCH':
+        res = await _httpClient
+            .patch(uri, headers: headers, body: jsonEncode(body ?? {}))
+            .timeout(limit);
+        break;
+      case 'PUT':
+        res = await _httpClient
+            .put(uri, headers: headers, body: jsonEncode(body ?? {}))
+            .timeout(limit);
+        break;
+      default:
+        throw ApiException('Unsupported HTTP method $method', 500);
     }
 
     if (_looksLikeHtmlChallenge(res)) {
@@ -189,7 +173,7 @@ class CafaasApiClient {
           throw ApiException('Khalad server (${res.statusCode}).', res.statusCode);
         }
         throw ApiException(
-          'Jawaabta server-ka ($root) ma aha JSON sax ah. Fadlan hubi cinwaanka API-ga.',
+          'Jawaabta server-ka (${uri.origin}) ma aha JSON sax ah. Fadlan hubi cinwaanka API-ga.',
           res.statusCode,
         );
       }
@@ -202,6 +186,164 @@ class CafaasApiClient {
       );
     }
     return decoded;
+  }
+
+  bool _isSafeToRetry(String method, String path) {
+    if (method == 'GET' || method == 'PUT') return true;
+    // Never blindly retry booking, rebooking, or payment mutation endpoints.
+    if (path.contains('/tickets/book') ||
+        path.contains('/rebook') ||
+        path.contains('/payments/')) {
+      return false;
+    }
+    // Safe read/auth/idempotent admin status endpoints may retry once on transient drop.
+    return path.startsWith('/api/auth/login') ||
+        path.startsWith('/api/auth/verify-otp') ||
+        path.startsWith('/api/admin/whatsapp/outbox/') ||
+        path.startsWith('/api/admin/email/outbox/');
+  }
+
+  bool _isRetryableStatus(int code) => code == 502 || code == 503 || code == 504 || code == 429;
+
+  String _formatNetworkError(Object err, String root) {
+    if (err is TimeoutException) {
+      return 'Server-ku ($root) waqtigii loogu talagalay kuma soo jawaabin. Hubi xawaaraha internet-kaaga ama sug wax yar oo mar kale isku day.';
+    }
+    if (err is SocketException) {
+      final msg = err.message.toLowerCase();
+      if (msg.contains('failed host lookup') || msg.contains('no address associated')) {
+        return 'DNS-ka shabakaddaada ma heli karin server-ka ($root). Isku day Wi-Fi/Mobile Data kale ama DNS 1.1.1.1.';
+      }
+      return 'Lama xiriiri karo server-ka ($root). Hubi in Wi-Fi ama Mobile Data-gu shaqeynayo.';
+    }
+    if (err is HandshakeException) {
+      return 'Xiriirka amniga ah (HTTPS) ee server-ka ($root) wuu go\'ay. Hubi taariikhda/saacadda taleefanka ama shabakadda.';
+    }
+    return 'Khalad shabakad ah: $err';
+  }
+
+  Future<Map<String, dynamic>> _request(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+    bool auth = true,
+    String? overrideBaseUrl,
+    Duration? timeout,
+  }) async {
+    final headers = <String, String>{
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
+      'Connection': 'keep-alive',
+      if (auth && _token != null) 'Authorization': 'Bearer $_token',
+    };
+
+    final roots = overrideBaseUrl != null
+        ? <String>[_normalizeBaseUrl(overrideBaseUrl)]
+        : <String>[
+            baseUrl,
+            ..._candidateUrls.where((u) => u != baseUrl),
+          ];
+
+    final canRetry = _isSafeToRetry(method, path);
+    final maxAttemptsPerRoot = canRetry ? (method == 'GET' ? 3 : 2) : 1;
+    final limit = timeout ?? requestTimeout;
+    ApiException? lastError;
+
+    for (final root in roots) {
+      final Uri uri;
+      try {
+        uri = Uri.parse('$root$path');
+      } catch (_) {
+        throw ApiException('Cinwaanka server-ku ma saxna: $root', 400);
+      }
+
+      for (var attempt = 1; attempt <= maxAttemptsPerRoot; attempt++) {
+        try {
+          final decoded = await _executeHttpOnce(
+            method: method,
+            uri: uri,
+            headers: headers,
+            body: body,
+            limit: limit,
+          );
+          if (overrideBaseUrl == null && root != baseUrl) {
+            baseUrl = root;
+          }
+          return decoded;
+        } on ApiException catch (e) {
+          lastError = e;
+          final retryStatus = _isRetryableStatus(e.statusCode);
+          if (!canRetry || !retryStatus) {
+            // Try next fallback host only if gateway is down (502/503/504)
+            if (retryStatus && root != roots.last) break;
+            rethrow;
+          }
+          if (attempt < maxAttemptsPerRoot) {
+            final delayMs = 600 * attempt * attempt;
+            await Future<void>.delayed(Duration(milliseconds: delayMs));
+            continue;
+          }
+        } on TimeoutException catch (e) {
+          lastError = ApiException(
+            _formatNetworkError(e, root),
+            408,
+            isNetworkError: true,
+          );
+          if (attempt < maxAttemptsPerRoot) {
+            await Future<void>.delayed(Duration(milliseconds: 700 * attempt));
+            continue;
+          }
+        } on SocketException catch (e) {
+          lastError = ApiException(
+            _formatNetworkError(e, root),
+            0,
+            isNetworkError: true,
+          );
+          if (attempt < maxAttemptsPerRoot) {
+            await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+            continue;
+          }
+        } on HandshakeException catch (e) {
+          lastError = ApiException(
+            _formatNetworkError(e, root),
+            0,
+            isNetworkError: true,
+          );
+          if (attempt < maxAttemptsPerRoot) {
+            await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+            continue;
+          }
+        } on http.ClientException catch (e) {
+          lastError = ApiException(
+            _formatNetworkError(e, root),
+            0,
+            isNetworkError: true,
+          );
+          if (attempt < maxAttemptsPerRoot) {
+            await Future<void>.delayed(Duration(milliseconds: 600 * attempt));
+            continue;
+          }
+        }
+      }
+    }
+
+    throw lastError ??
+        ApiException(
+          'Lama xiriiri karo server-ka ($baseUrl). Hubi Wi-Fi ama Mobile Data-gaaga.',
+          0,
+          isNetworkError: true,
+        );
+  }
+
+  /// Lightweight background wake-up ping (helps Render Free wake fast on any network).
+  Future<void> warmUp() async {
+    try {
+      await _httpClient
+          .get(Uri.parse('$baseUrl/api/ping'))
+          .timeout(const Duration(seconds: 20));
+    } catch (_) {
+      // Best-effort only
+    }
   }
 
   /// Checks GET /api/health to diagnose connectivity or InfinityFree aes.js blocks.

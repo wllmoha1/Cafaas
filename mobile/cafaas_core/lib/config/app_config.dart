@@ -4,12 +4,35 @@ class CafaasConfig {
   /// Single official production server for CAFAAS.
   static const String singleServerUrl = 'https://cafaas-api.onrender.com';
 
-  /// Optional compile-time override for automated tests only.
+  /// Optional compile-time override for automated tests or custom domain deploys.
   static const String _definedUrl = String.fromEnvironment('API_URL');
+
+  /// Optional comma-separated failover server URLs baked in at build time:
+  /// --dart-define=FALLBACK_API_URLS=https://backup1.example.com,https://backup2.example.com
+  static const String _definedFallbacks = String.fromEnvironment('FALLBACK_API_URLS');
 
   static String get defaultBaseUrl {
     if (_definedUrl.isNotEmpty) return _definedUrl;
     return singleServerUrl;
+  }
+
+  static List<String> get fallbackBaseUrls {
+    if (_definedFallbacks.trim().isEmpty) return const [];
+    return _definedFallbacks
+        .split(',')
+        .map((s) => s.trim().replaceAll(RegExp(r'/+$'), ''))
+        .where((s) => s.isNotEmpty)
+        .toList();
+  }
+
+  static List<String> get candidateBaseUrls {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in [defaultBaseUrl, ...fallbackBaseUrls]) {
+      final norm = raw.trim().replaceAll(RegExp(r'/+$'), '');
+      if (norm.isNotEmpty && seen.add(norm)) out.add(norm);
+    }
+    return out;
   }
 
   static const List<Map<String, String>> paymentProviders = [

@@ -86,6 +86,10 @@ describe('CAFAAS API End-to-End', () => {
     assert.equal(health.status, 200);
     assert.equal(health.data.service, 'CAFAAS API');
 
+    const pingRes = await fetch(`${baseUrl}/api/ping`);
+    assert.equal(pingRes.status, 200);
+    assert.equal(await pingRes.text(), 'ok');
+
     const cfg = await api('/api/config');
     assert.equal(cfg.status, 200);
     assert.equal(cfg.data.appName, 'CAFAAS');

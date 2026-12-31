@@ -40,6 +40,7 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> with WidgetsBindingOb
   void dispose() {
     _configTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
+    widget.api.dispose();
     super.dispose();
   }
 
@@ -62,7 +63,10 @@ class _CafaasDriverAppState extends State<CafaasDriverApp> with WidgetsBindingOb
     if (cached != null && mounted) {
       setState(() => _config = cached);
     }
-    await _refreshConfig();
+    // Wake the server and refresh live config in the background so slow/offline
+    // networks never freeze app launch on the splash screen.
+    unawaited(widget.api.warmUp());
+    unawaited(_refreshConfig());
     if (widget.api.isAuthenticated) {
       try {
         final me = await widget.api.getMe();
