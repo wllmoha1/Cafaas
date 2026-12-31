@@ -59,4 +59,20 @@ export const config = {
     webhookUrl: process.env.WHATSAPP_WEBHOOK_URL ?? '',
     webhookToken: process.env.WHATSAPP_WEBHOOK_TOKEN ?? '',
   },
+
+  email: {
+    defaultMode: (process.env.EMAIL_MODE ?? 'admin_queue') as
+      | 'admin_queue'
+      | 'resend'
+      | 'brevo'
+      | 'smtp',
+    from: process.env.EMAIL_FROM ?? 'CAFAAS <noreply@cafaas.so>',
+    resendApiKey: process.env.RESEND_API_KEY ?? '',
+    brevoApiKey: process.env.BREVO_API_KEY ?? '',
+    smtpHost: process.env.SMTP_HOST ?? '',
+    smtpPort: Number(process.env.SMTP_PORT ?? 465),
+    smtpSecure: (process.env.SMTP_SECURE ?? 'true') !== 'false',
+    smtpUser: process.env.SMTP_USER ?? '',
+    smtpPass: process.env.SMTP_PASS ?? '',
+  },
 };

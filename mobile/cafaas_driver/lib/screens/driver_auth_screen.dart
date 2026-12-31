@@ -26,6 +26,7 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
   bool _isApply = false;
   bool _isForgot = false;
   bool _forgotSent = false;
+  String _otpChannel = 'whatsapp'; // whatsapp | email
   final _phone = TextEditingController();
   final _password = TextEditingController();
   final _confirmPassword = TextEditingController();
@@ -54,14 +55,23 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
 
   Future<void> _submit() async {
     FocusScope.of(context).unfocus();
-    if (_phone.text.replaceAll(RegExp(r'\D'), '').length < 7) {
+    final rawId = _phone.text.trim();
+    final isEmailChannel = _isForgot && _otpChannel == 'email';
+    if (isEmailChannel) {
+      if (!rawId.contains('@') && rawId.replaceAll(RegExp(r'\D'), '').length < 7) {
+        setState(() => _error = 'Fadlan geli email sax ah ama lambar taleefan.');
+        return;
+      }
+    } else if (rawId.replaceAll(RegExp(r'\D'), '').length < 7) {
       setState(() => _error = 'Fadlan geli lambar taleefan oo sax ah.');
       return;
     }
     if (_isForgot) {
       if (_forgotSent) {
         if (_otp.text.trim().length != 6) {
-          setState(() => _error = 'Fadlan geli koodka WhatsApp OTP (6 lambar).');
+          setState(() => _error = isEmailChannel
+              ? 'Fadlan geli koodka Email OTP (6 lambar).'
+              : 'Fadlan geli koodka WhatsApp OTP (6 lambar).');
           return;
         }
         if (_password.text.length < 6) {
@@ -93,10 +103,14 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
     try {
       if (_isForgot) {
         if (!_forgotSent) {
-          final res = await widget.api.forgotPassword(_phone.text.trim(), channel: 'whatsapp');
+          final res = await widget.api.forgotPassword(_phone.text.trim(), channel: _otpChannel);
           setState(() {
             _forgotSent = true;
-            _successMsg = (res['message'] ?? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka (+252619232487).').toString();
+            _successMsg = (res['message'] ??
+                    (_otpChannel == 'email'
+                        ? 'Koodka OTP waxaa loogu diray email-kaaga.'
+                        : 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka (+252619232487).'))
+                .toString();
             final sbx = res['sandboxOtp']?.toString();
             if (sbx != null) _otp.text = sbx;
           });
@@ -194,13 +208,46 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                   const SizedBox(height: 4),
                   Text(
                     _isForgot
-                        ? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS (${widget.config?.whatsappSenderPhone ?? '+252619232487'})'
+                        ? (_otpChannel == 'email'
+                            ? 'Koodka OTP waxaa loogu dirayaa email-ka ku diiwaangashan akoonkaaga'
+                            : 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS (${widget.config?.whatsappSenderPhone ?? '+252619232487'})')
                         : _isApply
                             ? 'Is-diiwaangeli si kooxda CAFAAS kuugu ansixiso'
                             : 'Soo gal app-ka Darawalka ama Admin-ka',
                     style: const TextStyle(fontSize: 14, color: CafaasTheme.muted),
                   ),
                   const SizedBox(height: 22),
+
+                  if (_isForgot && !_forgotSent) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _DriverChannelPill(
+                            label: 'WhatsApp',
+                            icon: Icons.chat_outlined,
+                            selected: _otpChannel == 'whatsapp',
+                            onTap: () => setState(() {
+                              _otpChannel = 'whatsapp';
+                              _error = null;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _DriverChannelPill(
+                            label: 'Email',
+                            icon: Icons.email_outlined,
+                            selected: _otpChannel == 'email',
+                            onTap: () => setState(() {
+                              _otpChannel = 'email';
+                              _error = null;
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
 
                   if (_isApply && !_isForgot) ...[
                     TextField(
@@ -213,8 +260,17 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
 
                   TextField(
                     controller: _phone,
-                    keyboardType: TextInputType.phone,
-                    decoration: _fieldDeco('Lambarka Taleefanka', Icons.phone_outlined),
+                    keyboardType: (_isForgot && _otpChannel == 'email')
+                        ? TextInputType.emailAddress
+                        : TextInputType.phone,
+                    decoration: _fieldDeco(
+                      (_isForgot && _otpChannel == 'email')
+                          ? 'Email ama Lambarka Taleefanka'
+                          : 'Lambarka Taleefanka',
+                      (_isForgot && _otpChannel == 'email')
+                          ? Icons.email_outlined
+                          : Icons.phone_outlined,
+                    ),
                   ),
                   const SizedBox(height: 12),
 
@@ -223,7 +279,14 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                       controller: _otp,
                       keyboardType: TextInputType.number,
                       maxLength: 6,
-                      decoration: _fieldDeco('Koodka WhatsApp OTP (6 lambar)', Icons.chat_outlined).copyWith(counterText: ''),
+                      decoration: _fieldDeco(
+                        _otpChannel == 'email'
+                            ? 'Koodka Email OTP (6 lambar)'
+                            : 'Koodka WhatsApp OTP (6 lambar)',
+                        _otpChannel == 'email'
+                            ? Icons.mark_email_read_outlined
+                            : Icons.chat_outlined,
+                      ).copyWith(counterText: ''),
                     ),
                     const SizedBox(height: 12),
                   ],
@@ -409,7 +472,11 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
                               ],
                             )
                           : Text(_isForgot
-                              ? (_forgotSent ? 'Beddel Furaha Sirta ah' : 'Ii Soo Dir WhatsApp OTP')
+                              ? (_forgotSent
+                                  ? 'Beddel Furaha Sirta ah'
+                                  : (_otpChannel == 'email'
+                                      ? 'Ii Soo Dir Email OTP'
+                                      : 'Ii Soo Dir WhatsApp OTP'))
                               : _isApply
                                   ? 'Dir Codsiga Darawalka'
                                   : 'Soo Gal'),
@@ -501,4 +568,57 @@ class _DriverAuthScreenState extends State<DriverAuthScreen> {
           borderSide: const BorderSide(color: CafaasTheme.primaryDark, width: 1.6),
         ),
       );
+}
+
+class _DriverChannelPill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _DriverChannelPill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? CafaasTheme.primarySoft : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected ? CafaasTheme.primaryDark : const Color(0xFFE2E8F0),
+            width: selected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 17,
+              color: selected ? CafaasTheme.primaryDark : CafaasTheme.muted,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? CafaasTheme.primaryDark : CafaasTheme.muted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

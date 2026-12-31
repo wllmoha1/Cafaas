@@ -684,4 +684,128 @@ describe('CAFAAS API End-to-End', () => {
       body: JSON.stringify({ value: '+252619232487' }),
     });
   });
+
+  it('queues Email OTP, supports forgot/reset password via email, scrubs OTP on mark-sent, and marks failed', async () => {
+    // Ensure demo passenger has a known email on file
+    const meRes = await api('/api/auth/me', {
+      headers: { Authorization: `Bearer ${passengerToken}` },
+    });
+    assert.equal(meRes.status, 200);
+    await api('/api/auth/me', {
+      method: 'PATCH',
+      headers: { Authorization: `Bearer ${passengerToken}` },
+      body: JSON.stringify({ email: 'aamina.pax@cafaas.so' }),
+    });
+
+    // Request forgot-password OTP via Email using the email identifier directly
+    const forgotEmail = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ identifier: 'aamina.pax@cafaas.so', channel: 'email' }),
+    });
+    assert.equal(forgotEmail.status, 200);
+    assert.equal(forgotEmail.data.channel, 'email');
+    assert.equal(forgotEmail.data.deliveryMode, 'admin_queue');
+    assert.equal(forgotEmail.data.maskedEmail, 'aa***@cafaas.so');
+    const code = String(forgotEmail.data.sandboxOtp);
+    assert.equal(code.length, 6);
+
+    // Admin fetches email outbox and sees pending item containing OTP
+    const outbox = await api('/api/admin/email/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(outbox.status, 200);
+    assert.ok(Number(outbox.data.pendingCount) >= 1);
+    const items = outbox.data.items as Array<{
+      id: string;
+      status: string;
+      to_email: string;
+      text_body: string;
+      html_body: string;
+    }>;
+    const pending = items.find((i) => i.status === 'PENDING' && i.to_email === 'aamina.pax@cafaas.so');
+    assert.ok(pending);
+    assert.ok(pending.text_body.includes(code));
+    assert.ok(pending.html_body.includes(code));
+
+    // Mark sent -> scrubs OTP from both text_body and html_body
+    const mark = await api(`/api/admin/email/outbox/${pending.id}/mark-sent`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ externalId: 'local-smtp-123' }),
+    });
+    assert.equal(mark.status, 200);
+
+    const outboxAfter = await api('/api/admin/email/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const scrubbed = (outboxAfter.data.items as Array<{ id: string; status: string; text_body: string; html_body: string }>).find(
+      (i) => i.id === pending.id,
+    );
+    assert.ok(scrubbed);
+    assert.equal(scrubbed.status, 'SENT');
+    assert.equal(scrubbed.text_body.includes(code), false);
+    assert.equal(scrubbed.html_body.includes(code), false);
+
+    // Reset password using email identifier
+    const reset = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({
+        identifier: 'aamina.pax@cafaas.so',
+        code,
+        newPassword: 'ResetViaEmail99!',
+      }),
+    });
+    assert.equal(reset.status, 200);
+
+    const okLogin = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', password: 'ResetViaEmail99!' }),
+    });
+    assert.equal(okLogin.status, 200);
+
+    // Restore demo passenger password
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${okLogin.data.token}` },
+      body: JSON.stringify({
+        currentPassword: 'ResetViaEmail99!',
+        newPassword: 'Passenger2026!',
+      }),
+    });
+
+    // Test endpoint & mark-failed on Email and WhatsApp outboxes
+    const emailTest = await api('/api/admin/email/test', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ toEmail: 'test.admin@cafaas.so' }),
+    });
+    assert.equal(emailTest.status, 200);
+    assert.equal(emailTest.data.status, 'PENDING');
+
+    const eQueue = await api('/api/admin/email/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const testEmailItem = (eQueue.data.items as Array<{ id: string; status: string; to_email: string }>).find(
+      (i) => i.status === 'PENDING' && i.to_email === 'test.admin@cafaas.so',
+    );
+    assert.ok(testEmailItem);
+    const failEmail = await api(`/api/admin/email/outbox/${testEmailItem.id}/mark-failed`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ errorMessage: 'Simulated SMTP auth error' }),
+    });
+    assert.equal(failEmail.status, 200);
+
+    const waQueue = await api('/api/admin/whatsapp/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const pendingWa = (waQueue.data.items as Array<{ id: string; status: string }>).find((i) => i.status === 'PENDING');
+    assert.ok(pendingWa);
+    const failWa = await api(`/api/admin/whatsapp/outbox/${pendingWa.id}/mark-failed`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ errorMessage: 'Number not on WhatsApp' }),
+    });
+    assert.equal(failWa.status, 200);
+  });
 });

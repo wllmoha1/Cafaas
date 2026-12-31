@@ -277,25 +277,34 @@ class CafaasApiClient {
 
   // ── Auth ──────────────────────────────────────────────────────────────
   Future<Map<String, dynamic>> requestOtp(
-    String phone, {
+    String identifier, {
     String channel = 'whatsapp',
     String purpose = 'login',
   }) =>
       _request(
         'POST',
         '/api/auth/request-otp',
-        body: {'phone': phone, 'channel': channel, 'purpose': purpose},
+        body: {
+          'identifier': identifier,
+          'phone': identifier,
+          'channel': channel,
+          'purpose': purpose,
+        },
         auth: false,
       );
 
   Future<Map<String, dynamic>> forgotPassword(
-    String phone, {
+    String identifier, {
     String channel = 'whatsapp',
   }) =>
       _request(
         'POST',
         '/api/auth/forgot-password',
-        body: {'phone': phone, 'channel': channel},
+        body: {
+          'identifier': identifier,
+          'phone': identifier,
+          'channel': channel,
+        },
         auth: false,
       );
 
@@ -307,17 +316,27 @@ class CafaasApiClient {
     final json = await _request(
       'POST',
       '/api/auth/reset-password',
-      body: {'phone': phone, 'code': code, 'newPassword': newPassword},
+      body: {
+        'identifier': phone,
+        'phone': phone,
+        'code': code,
+        'newPassword': newPassword,
+      },
       auth: false,
     );
     return (json['message'] ?? 'Furahaaga sirta ah si guul ah ayaa loo beddelay!').toString();
   }
 
-  Future<UserProfile> verifyOtp(String phone, String code, {String? fullName}) async {
+  Future<UserProfile> verifyOtp(String identifier, String code, {String? fullName}) async {
     final json = await _request(
       'POST',
       '/api/auth/verify-otp',
-      body: {'phone': phone, 'code': code, if (fullName != null) 'fullName': fullName},
+      body: {
+        'identifier': identifier,
+        'phone': identifier,
+        'code': code,
+        if (fullName != null) 'fullName': fullName,
+      },
       auth: false,
     );
     final userMap = _requireMap(json['user'], 'xogta akoonka');

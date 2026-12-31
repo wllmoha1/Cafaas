@@ -24,6 +24,7 @@ class AuthScreen extends StatefulWidget {
 
 class _AuthScreenState extends State<AuthScreen> {
   String _mode = 'login'; // login | register | otp | forgot
+  String _otpChannel = 'whatsapp'; // whatsapp | email
   final _phone = TextEditingController();
   final _name = TextEditingController();
   final _email = TextEditingController();
@@ -73,7 +74,13 @@ class _AuthScreenState extends State<AuthScreen> {
     final pass = _password.text;
     final confirmPass = _confirmPassword.text;
 
-    if (_digitsOnly(phone).length < 7) {
+    final isEmailChannel = (_mode == 'otp' || _mode == 'forgot') && _otpChannel == 'email';
+    if (isEmailChannel) {
+      if (!phone.contains('@') && _digitsOnly(phone).length < 7) {
+        setState(() => _error = 'Fadlan geli email sax ah ama lambar taleefan.');
+        return;
+      }
+    } else if (_digitsOnly(phone).length < 7) {
       setState(() => _error = 'Fadlan geli lambar taleefan oo sax ah.');
       return;
     }
@@ -125,13 +132,18 @@ class _AuthScreenState extends State<AuthScreen> {
     try {
       if (_mode == 'forgot') {
         if (!_forgotSent) {
-          final res = await widget.api.forgotPassword(phone, channel: 'whatsapp');
+          final res = await widget.api.forgotPassword(phone, channel: _otpChannel);
           final sender = (res['senderPhone'] ?? widget.config?.whatsappSenderPhone ?? '+252619232487').toString();
+          final maskedEmail = res['maskedEmail']?.toString();
           setState(() {
             _forgotSent = true;
             _sandboxOtp = res['sandboxOtp']?.toString();
             if (_sandboxOtp != null) _otp.text = _sandboxOtp!;
-            _successMsg = (res['message'] ?? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka ($sender).').toString();
+            _successMsg = (res['message'] ??
+                    (_otpChannel == 'email'
+                        ? 'Koodka OTP waxaa loogu diray email-kaaga${maskedEmail != null ? ' ($maskedEmail)' : ''}.'
+                        : 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka ($sender).'))
+                .toString();
           });
         } else {
           final msg = await widget.api.resetPassword(
@@ -152,12 +164,16 @@ class _AuthScreenState extends State<AuthScreen> {
         }
       } else if (_mode == 'otp') {
         if (!_otpSent) {
-          final res = await widget.api.requestOtp(phone, channel: 'whatsapp', purpose: 'login');
+          final res = await widget.api.requestOtp(phone, channel: _otpChannel, purpose: 'login');
           setState(() {
             _otpSent = true;
             _sandboxOtp = res['sandboxOtp']?.toString();
             if (_sandboxOtp != null) _otp.text = _sandboxOtp!;
-            _successMsg = (res['message'] ?? 'Koodka OTP waxaa laguu soo diray WhatsApp ahaan.').toString();
+            _successMsg = (res['message'] ??
+                    (_otpChannel == 'email'
+                        ? 'Koodka OTP waxaa laguu soo diray Email ahaan.'
+                        : 'Koodka OTP waxaa laguu soo diray WhatsApp ahaan.'))
+                .toString();
           });
         } else {
           final user = await widget.api.verifyOtp(
@@ -215,20 +231,25 @@ class _AuthScreenState extends State<AuthScreen> {
     final isForgot = _mode == 'forgot';
     final waSender = widget.config?.whatsappSenderPhone ?? '+252619232487';
 
+    final isEmailChannel = (isOtp || isForgot) && _otpChannel == 'email';
     final heading = isLogin
         ? 'Ku soo dhawoow'
         : isRegister
             ? 'Abuur akoon cusub'
             : isForgot
                 ? 'Dib u deji furaha'
-                : 'WhatsApp OTP';
+                : (isEmailChannel ? 'Email OTP' : 'WhatsApp OTP');
     final subtitle = isLogin
         ? 'Soo gal si aad u sii wadato'
         : isRegister
             ? 'Is-diiwaangeli si aad u goosato tikidkaaga'
             : isForgot
-                ? 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS ($waSender)'
-                : 'Ku soo gal kood 6-lambar ah oo WhatsApp ($waSender) laguugu soo diray';
+                ? (isEmailChannel
+                    ? 'Koodka OTP waxaa loogu dirayaa email-ka ku diiwaangashan akoonkaaga'
+                    : 'Koodka OTP waxaa lagaaga soo dirayaa WhatsApp-ka CAFAAS ($waSender)')
+                : (isEmailChannel
+                    ? 'Ku soo gal kood 6-lambar ah oo email-kaaga laguugu soo diray'
+                    : 'Ku soo gal kood 6-lambar ah oo WhatsApp ($waSender) laguugu soo diray');
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -293,12 +314,46 @@ class _AuthScreenState extends State<AuthScreen> {
                     const SizedBox(height: 13),
                   ],
 
+                  if ((isOtp && !_otpSent) || (isForgot && !_forgotSent)) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _ChannelPill(
+                            label: 'WhatsApp',
+                            icon: Icons.chat_outlined,
+                            selected: _otpChannel == 'whatsapp',
+                            onTap: () => setState(() {
+                              _otpChannel = 'whatsapp';
+                              _error = null;
+                            }),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: _ChannelPill(
+                            label: 'Email',
+                            icon: Icons.email_outlined,
+                            selected: _otpChannel == 'email',
+                            onTap: () => setState(() {
+                              _otpChannel = 'email';
+                              _error = null;
+                            }),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+
                   _CleanField(
                     controller: _phone,
-                    label: 'Lambarka Taleefanka',
-                    hint: '+252 61xxxxxxx',
-                    icon: Icons.phone_outlined,
-                    keyboardType: TextInputType.phone,
+                    label: isEmailChannel
+                        ? 'Email ama Lambarka Taleefanka'
+                        : 'Lambarka Taleefanka',
+                    hint: isEmailChannel ? 'magac@gmail.com ama +252...' : '+252 61xxxxxxx',
+                    icon: isEmailChannel ? Icons.email_outlined : Icons.phone_outlined,
+                    keyboardType:
+                        isEmailChannel ? TextInputType.emailAddress : TextInputType.phone,
                   ),
                   const SizedBox(height: 13),
 
@@ -316,9 +371,11 @@ class _AuthScreenState extends State<AuthScreen> {
                   if ((isOtp && _otpSent) || (isForgot && _forgotSent)) ...[
                     _CleanField(
                       controller: _otp,
-                      label: 'Koodka WhatsApp OTP (6 lambar)',
+                      label: isEmailChannel
+                          ? 'Koodka Email OTP (6 lambar)'
+                          : 'Koodka WhatsApp OTP (6 lambar)',
                       hint: '123456',
-                      icon: Icons.chat_outlined,
+                      icon: isEmailChannel ? Icons.mark_email_read_outlined : Icons.chat_outlined,
                       keyboardType: TextInputType.number,
                       maxLength: 6,
                     ),
@@ -489,9 +546,17 @@ class _AuthScreenState extends State<AuthScreen> {
                             )
                           : Text(
                               isForgot
-                                  ? (_forgotSent ? 'Beddel Furaha Sirta ah' : 'Ii Soo Dir WhatsApp OTP')
+                                  ? (_forgotSent
+                                      ? 'Beddel Furaha Sirta ah'
+                                      : (isEmailChannel
+                                          ? 'Ii Soo Dir Email OTP'
+                                          : 'Ii Soo Dir WhatsApp OTP'))
                                   : isOtp
-                                      ? (_otpSent ? 'Xaqiiji & Soo Gal' : 'Ii Soo Dir WhatsApp OTP')
+                                      ? (_otpSent
+                                          ? 'Xaqiiji & Soo Gal'
+                                          : (isEmailChannel
+                                              ? 'Ii Soo Dir Email OTP'
+                                              : 'Ii Soo Dir WhatsApp OTP'))
                                       : isLogin
                                           ? 'Soo Gal'
                                           : 'Abuur Akoon',
@@ -520,8 +585,8 @@ class _AuthScreenState extends State<AuthScreen> {
 
                   // Two clean outlined quick action buttons (matches video!)
                   _OutlineQuickButton(
-                    icon: (isOtp || isForgot) ? Icons.lock_outline_rounded : Icons.chat_outlined,
-                    label: (isOtp || isForgot) ? 'Ku soo gal Password' : 'Ku soo gal WhatsApp OTP',
+                    icon: (isOtp || isForgot) ? Icons.lock_outline_rounded : Icons.verified_user_outlined,
+                    label: (isOtp || isForgot) ? 'Ku soo gal Password' : 'Ku soo gal OTP (WhatsApp / Email)',
                     onTap: () => _switchMode((isOtp || isForgot) ? 'login' : 'otp'),
                   ),
                   const SizedBox(height: 11),
@@ -570,6 +635,59 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ChannelPill extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _ChannelPill({
+    required this.label,
+    required this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 12),
+        decoration: BoxDecoration(
+          color: selected ? CafaasTheme.primarySoft : const Color(0xFFF8FAFC),
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected ? CafaasTheme.primaryDark : const Color(0xFFE2E8F0),
+            width: selected ? 1.5 : 1.0,
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 17,
+              color: selected ? CafaasTheme.primaryDark : CafaasTheme.muted,
+            ),
+            const SizedBox(width: 7),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? CafaasTheme.primaryDark : CafaasTheme.muted,
+              ),
+            ),
+          ],
         ),
       ),
     );

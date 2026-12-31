@@ -12,6 +12,7 @@ type Tab =
   | 'payments'
   | 'sms'
   | 'whatsapp'
+  | 'email'
   | 'messages'
   | 'rebookings'
   | 'audit'
@@ -92,6 +93,22 @@ export default function App() {
   });
   const [waTestPhone, setWaTestPhone] = useState('+252619232487');
   const [waTesting, setWaTesting] = useState(false);
+  const [emailOutbox, setEmailOutbox] = useState<Array<Record<string, unknown>>>([]);
+  const [emailMeta, setEmailMeta] = useState<{
+    mode: string;
+    fromEmail: string;
+    resendConfigured: boolean;
+    brevoConfigured: boolean;
+    smtpConfigured: boolean;
+  }>({
+    mode: 'admin_queue',
+    fromEmail: 'CAFAAS <noreply@cafaas.so>',
+    resendConfigured: false,
+    brevoConfigured: false,
+    smtpConfigured: false,
+  });
+  const [emailTestAddress, setEmailTestAddress] = useState('');
+  const [emailTesting, setEmailTesting] = useState(false);
   const [messages, setMessages] = useState<Array<Record<string, unknown>>>([]);
   const [rebookLogs, setRebookLogs] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
@@ -169,6 +186,14 @@ export default function App() {
           evolutionConfigured: boolean;
           webhookConfigured: boolean;
         };
+        emailOutbox?: Array<Record<string, unknown>>;
+        emailMeta?: {
+          mode: string;
+          fromEmail: string;
+          resendConfigured: boolean;
+          brevoConfigured: boolean;
+          smtpConfigured: boolean;
+        };
         messages: Array<Record<string, unknown>>;
         rebookLogs: Array<Record<string, unknown>>;
         auditLogs: Array<Record<string, unknown>>;
@@ -189,6 +214,8 @@ export default function App() {
       setSmsLogs(data.smsLogs ?? []);
       setWhatsappOutbox(data.whatsappOutbox ?? []);
       if (data.whatsappMeta) setWhatsappMeta(data.whatsappMeta);
+      setEmailOutbox(data.emailOutbox ?? []);
+      if (data.emailMeta) setEmailMeta(data.emailMeta);
       setMessages(data.messages ?? []);
       setRebookLogs(data.rebookLogs ?? []);
       setAuditLogs(data.auditLogs ?? []);
@@ -367,6 +394,7 @@ export default function App() {
     { id: 'users', label: 'Isticmaalayaasha' },
     { id: 'payments', label: 'Lacag-bixinta' },
     { id: 'whatsapp', label: 'WhatsApp OTP', badge: Number(metrics.pendingWhatsappOtp ?? 0) || undefined },
+    { id: 'email', label: 'Email OTP', badge: Number(metrics.pendingEmailOtp ?? 0) || undefined },
     { id: 'sms', label: 'SMS Outbox' },
     { id: 'messages', label: 'Fariimaha Darawalada', badge: Number(metrics.openContactMessages ?? 0) || undefined },
     { id: 'rebookings', label: 'Taariikhda Badalaadda' },
@@ -490,6 +518,7 @@ export default function App() {
     payments: 'Nidaamka Lacag-bixinta Otomaatigga ah',
     sms: 'Nidaamka SMS-ka',
     whatsapp: 'WhatsApp OTP (+252619232487)',
+    email: 'Email OTP (Desktop SMTP / Resend / Brevo)',
     terms: 'Shuruudaha Tikidka',
     brand: 'Xogta CAFAAS & Xiriirka',
     custom: 'Xeerar Gaar ah',
@@ -780,12 +809,22 @@ export default function App() {
                           value={settingDraft[s.key] ?? 'admin_queue'}
                           onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
                         >
-                          <option value="admin_queue">admin_queue (1-tap app-ka Admin)</option>
+                          <option value="admin_queue">admin_queue (Desktop Sender PC / 1-tap)</option>
                           <option value="ultramsg">ultramsg (QR-linked zero-tap auto)</option>
                           <option value="greenapi">greenapi (QR-linked zero-tap auto)</option>
                           <option value="evolution">evolution (Self-hosted QR zero-tap auto)</option>
                           <option value="cloud_api">cloud_api (Meta WhatsApp Cloud API)</option>
                           <option value="webhook">webhook (Custom HTTP Gateway)</option>
+                        </select>
+                      ) : s.key === 'email_mode' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'admin_queue'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="admin_queue">admin_queue (Desktop Sender Gmail/SMTP local)</option>
+                          <option value="smtp">smtp (Server SMTP toos ah — 24/7)</option>
+                          <option value="resend">resend (Resend API — 3,000/bil bilaash)</option>
+                          <option value="brevo">brevo (Brevo API — 300/maalin bilaash)</option>
                         </select>
                       ) : s.key === 'payment_flow_mode' ? (
                         <select
@@ -1242,9 +1281,11 @@ export default function App() {
                 </span>
               </div>
               <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
-                <strong>100% Zero-Tap Auto-Send (asoona admin WhatsApp tagin):</strong> Ku xir lambarkaaga <code>{whatsappMeta.senderPhone}</code> adeeg QR-linked ah sida <strong>UltraMsg</strong> (<code>ULTRAMSG_INSTANCE_ID</code> + <code>ULTRAMSG_TOKEN</code>), <strong>Green API</strong> (<code>GREEN_API_INSTANCE_ID</code> + <code>GREEN_API_TOKEN</code>), <strong>Evolution API</strong>, ama <strong>Meta Cloud API</strong> gudaha Render Environment, kadibna Settings-ka ka dooro mode-kaas.
+                <strong>Desktop Sender ($0/bil, xad la&apos;aan — PC):</strong> Haddii aad isticmaasho <code>desktop-whatsapp-sender/Start-CAFAAS-Sender.bat</code>, ka dhig <strong>Settings → whatsapp_mode = admin_queue</strong>. App-ka kombiyuutarku wuxuu si otomaatig ah u soo qaadayaa fariimaha sugaya isagoon lahayn xadka 3-da chat ee Green API Free.
                 <br />
-                <strong>Admin Queue (hadda):</strong> Taabo <em>Dir WhatsApp</em> → <em>La Diray ✓</em> gudaha halkan ama app-ka Admin-ka (koodka OTP isla markiiba waa la qarinayaa).
+                <strong>Cloud Zero-Tap (24/7):</strong> Ku xir lambarkaaga <code>{whatsappMeta.senderPhone}</code> adeeg sida <strong>UltraMsg</strong>, <strong>Green API</strong>, <strong>Evolution API</strong>, ama <strong>Meta Cloud API</strong> gudaha Render Environment.
+                <br />
+                <strong>Manual Queue:</strong> Taabo <em>Dir WhatsApp</em> → <em>La Diray ✓</em> (koodka OTP isla markiiba waa la qarinayaa).
               </p>
               <form
                 onSubmit={async (e) => {
@@ -1334,6 +1375,136 @@ export default function App() {
                                 onClick={async () => {
                                   await apiFetch(`/api/admin/whatsapp/outbox/${w.id}/cancel`, { method: 'POST' });
                                   notify('Codsigii waa la joojiyay.');
+                                  loadAll();
+                                }}
+                              >
+                                Jooji
+                              </button>
+                            </div>
+                          ) : '—'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </>
+        )}
+
+        {tab === 'email' && (
+          <>
+            <div className="panel" style={{ marginBottom: 18 }}>
+              <div className="panel-head">
+                <div>
+                  <h3 style={{ margin: 0 }}>Email OTP Dispatcher ({emailMeta.fromEmail})</h3>
+                  <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 13 }}>
+                    Codsiyada <strong>Forgot Password</strong> &amp; <strong>Login OTP</strong> ee Email-ka waxay ku soo dhacaan halkan si Desktop Sender (Gmail SMTP) ama Server Gateway u diro.
+                  </p>
+                </div>
+                <button className="btn btn-primary btn-sm" onClick={loadAll}>↻ Cusbooneysii</button>
+              </div>
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
+                <span className="badge badge-blue">Mode: {emailMeta.mode}</span>
+                <span className={`badge ${emailMeta.smtpConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Server SMTP: {emailMeta.smtpConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+                <span className={`badge ${emailMeta.resendConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Resend API (3,000/bil): {emailMeta.resendConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+                <span className={`badge ${emailMeta.brevoConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Brevo API (300/maalin): {emailMeta.brevoConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
+              </div>
+              <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
+                <strong>Desktop Sender (admin_queue):</strong> Ku dar Gmail-kaaga &amp; <em>App Password</em> gudaha <code>desktop-whatsapp-sender</code> — wuxuu si otomaatig ah u dirayaa WhatsApp &amp; Email OTP isla hal daaqad ($0/bil).
+                <br />
+                <strong>24/7 Cloud (PC-gu xitaa haddii uu dansan yahay):</strong> Ku dar <code>RESEND_API_KEY</code>, <code>BREVO_API_KEY</code>, ama <code>SMTP_*</code> gudaha Render Environment, kadibna Settings-ka ka dooro mode-kaas.
+              </p>
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setEmailTesting(true);
+                  try {
+                    const r = await apiFetch<{ ok: boolean; message: string }>('/api/admin/email/test', {
+                      method: 'POST',
+                      body: JSON.stringify({ toEmail: emailTestAddress }),
+                    });
+                    notify(r.message, !r.ok);
+                    loadAll();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Khalad', true);
+                  } finally {
+                    setEmailTesting(false);
+                  }
+                }}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <input
+                  type="email"
+                  required
+                  value={emailTestAddress}
+                  onChange={(e) => setEmailTestAddress(e.target.value)}
+                  placeholder="tusaale@gmail.com"
+                  style={{ maxWidth: 260, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1' }}
+                />
+                <button className="btn btn-primary btn-sm" type="submit" disabled={emailTesting}>
+                  {emailTesting ? 'Dirayaa...' : 'Tijaabi Email OTP'}
+                </button>
+              </form>
+            </div>
+            <div className="panel">
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Qofka / Email-ka</th>
+                      <th>Ujeeddada</th>
+                      <th>Ciwaanka / Fariinta</th>
+                      <th>Xaalad</th>
+                      <th>Waqtiga</th>
+                      <th>Ficil</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {emailOutbox.length === 0 ? (
+                      <tr><td colSpan={6} style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>Wali ma jiraan codsiyo Email OTP ah.</td></tr>
+                    ) : emailOutbox.map((em) => (
+                      <tr key={String(em.id)}>
+                        <td>
+                          <strong>{String(em.recipient_name ?? 'Isticmaale CAFAAS')}</strong>
+                          <div style={{ fontSize: 12, color: '#64748b' }}>{String(em.to_email)}</div>
+                          {em.user_phone ? <div style={{ fontSize: 11, color: '#94a3b8' }}>{String(em.user_phone)}</div> : null}
+                        </td>
+                        <td>
+                          <span className="badge badge-blue">{String(em.purpose)}</span>
+                          {em.otp_masked ? <div style={{ fontSize: 11, color: '#64748b', marginTop: 3 }}>{String(em.otp_masked)}</div> : null}
+                        </td>
+                        <td style={{ maxWidth: 360, fontSize: 12.5, whiteSpace: 'pre-wrap' }}>
+                          <strong>{String(em.subject)}</strong>
+                          <div style={{ marginTop: 4, color: '#475569' }}>{String(em.text_body)}</div>
+                          {em.error_message ? <div style={{ marginTop: 4, color: '#b91c1c', fontSize: 11.5 }}>{String(em.error_message)}</div> : null}
+                        </td>
+                        <td>{statusBadge(String(em.status))}</td>
+                        <td style={{ fontSize: 12 }}>{fmtDate(em.created_at)}</td>
+                        <td>
+                          {String(em.status) === 'PENDING' ? (
+                            <div className="actions-row">
+                              <button
+                                className="btn btn-outline btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/email/outbox/${em.id}/mark-sent`, { method: 'POST' });
+                                  notify('Email OTP waa loo calaamadeeyay LA DIRAY (koodka waa la qariyay).');
+                                  loadAll();
+                                }}
+                              >
+                                La Diray ✓
+                              </button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/email/outbox/${em.id}/cancel`, { method: 'POST' });
+                                  notify('Email-kii waa la joojiyay.');
                                   loadAll();
                                 }}
                               >

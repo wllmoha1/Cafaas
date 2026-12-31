@@ -22,6 +22,13 @@ import {
   scrubOtpFromText,
   sendWhatsAppNotice,
 } from '../services/whatsapp.js';
+import {
+  expireOldEmailOtps,
+  getActiveEmailMode,
+  getEmailFromAddress,
+  getEmailGatewayStatus,
+  sendEmailNotice,
+} from '../services/email.js';
 import { config } from '../config.js';
 
 export const adminRouter = Router();
@@ -71,6 +78,7 @@ adminRouter.get('/bootstrap', (req, res) => {
         ),
         totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
         pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
+        pendingEmailOtp: count("SELECT COUNT(*) AS v FROM email_outbox WHERE status = 'PENDING'"),
         openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
       },
       activePolicy: {
@@ -150,6 +158,16 @@ adminRouter.get('/bootstrap', (req, res) => {
         .all();
     })(),
     whatsappMeta: getWhatsappGatewayStatus(),
+    emailOutbox: (() => {
+      expireOldEmailOtps();
+      return db
+        .prepare(
+          `SELECT * FROM email_outbox
+           ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+        )
+        .all();
+    })(),
+    emailMeta: getEmailGatewayStatus(),
     messages: db.prepare('SELECT * FROM driver_contact_messages ORDER BY created_at DESC LIMIT 200').all(),
     rebookLogs: db
       .prepare(
@@ -192,6 +210,7 @@ adminRouter.get('/overview', (_req, res) => {
       ),
       totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
       pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
+      pendingEmailOtp: count("SELECT COUNT(*) AS v FROM email_outbox WHERE status = 'PENDING'"),
       openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
     },
     activePolicy: {
@@ -1064,6 +1083,37 @@ adminRouter.post('/whatsapp/outbox/:id/mark-sent', (req, res) => {
   res.json({ ok: true });
 });
 
+adminRouter.post('/whatsapp/outbox/:id/mark-failed', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, to_phone, message, purpose FROM whatsapp_outbox WHERE id = ?')
+    .get(req.params.id) as
+    | { id: string; to_phone: string; message: string; purpose: string }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Fariinta WhatsApp lama helin.' });
+    return;
+  }
+  const errorMessage = String(req.body?.errorMessage ?? 'Delivery failed').slice(0, 400);
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE whatsapp_outbox
+     SET status = 'FAILED', error_message = ?, message = ?, wa_link = NULL, updated_at = ?
+     WHERE id = ?`,
+  ).run(errorMessage, scrubOtpFromText(row.message), now, row.id);
+
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'ADMIN_WHATSAPP_OTP_FAILED',
+    entityType: 'whatsapp_outbox',
+    entityId: row.id,
+    details: { toPhone: row.to_phone, purpose: row.purpose, errorMessage },
+  });
+
+  res.json({ ok: true });
+});
+
 adminRouter.post('/whatsapp/outbox/:id/cancel', (req, res) => {
   const db = getDb();
   const row = db
@@ -1079,6 +1129,143 @@ adminRouter.post('/whatsapp/outbox/:id/cancel', (req, res) => {
      SET status = 'CANCELLED', message = ?, wa_link = NULL, updated_at = ?
      WHERE id = ?`,
   ).run(scrubOtpFromText(row.message), now, row.id);
+
+  res.json({ ok: true });
+});
+
+// ── Email OTP Outbox (Resend / Brevo / SMTP / Desktop Sender Queue) ──────
+adminRouter.get('/email/outbox', (_req, res) => {
+  expireOldEmailOtps();
+  const db = getDb();
+  const items = db
+    .prepare(
+      `SELECT * FROM email_outbox
+       ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+    )
+    .all() as Array<{ status: string }>;
+  const pendingCount = items.filter((i) => i.status === 'PENDING').length;
+  res.json({
+    items,
+    pendingCount,
+    ...getEmailGatewayStatus(),
+  });
+});
+
+adminRouter.post('/email/test', async (req, res) => {
+  const toEmail = String(req.body?.toEmail ?? getSettingString('support_email', '')).trim().toLowerCase();
+  if (!toEmail || !toEmail.includes('@')) {
+    res.status(400).json({ error: 'Fadlan geli cinwaan email oo sax ah.' });
+    return;
+  }
+  const appName = getSettingString('app_name', 'CAFAAS');
+  const row = await sendEmailNotice({
+    toEmail,
+    recipientName: 'Tijaabo Admin',
+    purpose: 'admin_test',
+    subject: `${appName} — Tijaabo Email OTP Gateway`,
+    textBody: `${appName}: Tijaabo toos ah oo Email OTP Gateway ah (${getActiveEmailMode()}). Haddii aad email-kan heshay, OTP-yada si otomaatig ah ayay u baxayaan!`,
+  });
+  res.json({
+    ok: row.status === 'SENT',
+    status: row.status,
+    mode: row.delivery_mode,
+    fromEmail: getEmailFromAddress(),
+    error: row.error_message,
+    message:
+      row.status === 'SENT'
+        ? `Email-ka tijaabada ah si otomaatig ah ayaa loogu diray ${row.to_email}!`
+        : row.status === 'PENDING'
+          ? 'Email gateway server-side wali lama xirin (admin_queue). Email-ku wuxuu ku jiraa liiska sugaya ee Desktop Sender-ka.'
+          : `Dirista email-ka way fashilantay: ${row.error_message ?? 'error'}`,
+  });
+});
+
+adminRouter.post('/email/outbox/:id/mark-sent', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, to_email, text_body, html_body, purpose FROM email_outbox WHERE id = ?')
+    .get(req.params.id) as
+    | { id: string; to_email: string; text_body: string; html_body: string; purpose: string }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Email-ka lama helin.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE email_outbox
+     SET status = 'SENT', text_body = ?, html_body = ?,
+         external_id = COALESCE(external_id, ?),
+         dispatched_by_user_id = ?, dispatched_at = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(
+    scrubOtpFromText(row.text_body),
+    scrubOtpFromText(row.html_body),
+    req.body?.externalId ? String(req.body.externalId).slice(0, 200) : null,
+    req.authUser!.sub,
+    now,
+    now,
+    row.id,
+  );
+
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'ADMIN_EMAIL_OTP_SENT',
+    entityType: 'email_outbox',
+    entityId: row.id,
+    details: { toEmail: row.to_email, purpose: row.purpose },
+  });
+
+  res.json({ ok: true });
+});
+
+adminRouter.post('/email/outbox/:id/mark-failed', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, to_email, text_body, html_body, purpose FROM email_outbox WHERE id = ?')
+    .get(req.params.id) as
+    | { id: string; to_email: string; text_body: string; html_body: string; purpose: string }
+    | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Email-ka lama helin.' });
+    return;
+  }
+  const errorMessage = String(req.body?.errorMessage ?? 'SMTP delivery failed').slice(0, 400);
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE email_outbox
+     SET status = 'FAILED', error_message = ?, text_body = ?, html_body = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(errorMessage, scrubOtpFromText(row.text_body), scrubOtpFromText(row.html_body), now, row.id);
+
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'ADMIN_EMAIL_OTP_FAILED',
+    entityType: 'email_outbox',
+    entityId: row.id,
+    details: { toEmail: row.to_email, purpose: row.purpose, errorMessage },
+  });
+
+  res.json({ ok: true });
+});
+
+adminRouter.post('/email/outbox/:id/cancel', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, text_body, html_body FROM email_outbox WHERE id = ?')
+    .get(req.params.id) as { id: string; text_body: string; html_body: string } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'Email-ka lama helin.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare(
+    `UPDATE email_outbox
+     SET status = 'CANCELLED', text_body = ?, html_body = ?, updated_at = ?
+     WHERE id = ?`,
+  ).run(scrubOtpFromText(row.text_body), scrubOtpFromText(row.html_body), now, row.id);
 
   res.json({ ok: true });
 });

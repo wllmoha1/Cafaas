@@ -5,6 +5,7 @@ backend/dist
 backend/data
 admin-web/dist
 mobile
+desktop-whatsapp-sender
 apk
 cafaas-infinityfree-upload
 *.zip

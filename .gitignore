@@ -27,6 +27,11 @@ mobile/**/android/.gradle/
 mobile/**/android/local.properties
 mobile/**/ephemeral/
 
+# Desktop sender secrets & local state
+desktop-whatsapp-sender/node_modules/
+desktop-whatsapp-sender/auth_info/
+desktop-whatsapp-sender/config.json
+
 # OS files
 .DS_Store
 Thumbs.db

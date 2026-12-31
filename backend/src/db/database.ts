@@ -285,6 +285,28 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS email_outbox (
+      id TEXT PRIMARY KEY,
+      to_email TEXT NOT NULL,
+      from_email TEXT NOT NULL,
+      recipient_name TEXT,
+      user_phone TEXT,
+      purpose TEXT NOT NULL DEFAULT 'login',
+      subject TEXT NOT NULL,
+      text_body TEXT NOT NULL,
+      html_body TEXT NOT NULL,
+      otp_masked TEXT,
+      delivery_mode TEXT NOT NULL DEFAULT 'admin_queue',
+      status TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'SENT', 'FAILED', 'EXPIRED', 'CANCELLED')),
+      external_id TEXT,
+      error_message TEXT,
+      dispatched_by_user_id TEXT REFERENCES users(id),
+      dispatched_at TEXT,
+      expires_at TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Safe additive column migrations for existing SQLite databases

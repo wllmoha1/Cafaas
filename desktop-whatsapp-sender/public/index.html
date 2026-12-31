@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="so">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CAFAAS Desktop Auto-Sender (WhatsApp &amp; Email OTP)</title>
+  <style>
+    :root {
+      --bg: #f1f6f3;
+      --card: #ffffff;
+      --green: #0b6b43;
+      --green-dark: #074c30;
+      --green-soft: #e6f4ed;
+      --amber: #b45309;
+      --amber-soft: #fef3c7;
+      --red: #b91c1c;
+      --red-soft: #fee2e2;
+      --ink: #0f2419;
+      --muted: #52695c;
+      --border: #d8e5de;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+    }
+    .topbar {
+      background: linear-gradient(135deg, #0b6b43 0%, #064a2d 100%);
+      color: #fff;
+      padding: 16px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      flex-wrap: wrap;
+      box-shadow: 0 4px 16px rgba(11, 107, 67, 0.18);
+    }
+    .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.4px; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; opacity: 0.88; }
+    .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: rgba(255,255,255,0.16);
+      color: #fff;
+    }
+    .pill.ok { background: #dcfce7; color: #166534; }
+    .pill.warn { background: var(--amber-soft); color: var(--amber); }
+    .pill.err { background: var(--red-soft); color: var(--red); }
+    .wrap { max-width: 1120px; margin: 20px auto; padding: 0 18px 36px; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 12px;
+      margin-bottom: 18px;
+    }
+    .kpi {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+    }
+    .kpi label { display: block; font-size: 12px; color: var(--muted); }
+    .kpi strong { font-size: 26px; display: block; margin-top: 4px; color: var(--green-dark); }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 18px;
+      box-shadow: 0 2px 8px rgba(15, 36, 25, 0.04);
+    }
+    .card h2 {
+      margin: 0 0 6px;
+      font-size: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .sub { margin: 0 0 14px; font-size: 12.5px; color: var(--muted); line-height: 1.45; }
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
+    .field input, .field select {
+      width: 100%;
+      padding: 9px 11px;
+      border-radius: 10px;
+      border: 1px solid #c5d6cc;
+      font-size: 13.5px;
+      outline: none;
+      background: #fff;
+    }
+    .field input:focus { border-color: var(--green); }
+    .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .btn {
+      border: none;
+      border-radius: 10px;
+      padding: 9px 14px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn-primary { background: var(--green); color: #fff; }
+    .btn-primary:hover { background: var(--green-dark); }
+    .btn-outline { background: #fff; border: 1px solid var(--border); color: var(--ink); }
+    .btn-danger { background: var(--red-soft); color: var(--red); }
+    .btn-toggle-on { background: #dcfce7; color: #166534; }
+    .btn-toggle-off { background: var(--amber-soft); color: var(--amber); }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+    .qr-box {
+      text-align: center;
+      background: #f8fbf9;
+      border: 1px dashed var(--green);
+      border-radius: 14px;
+      padding: 14px;
+      margin: 10px 0;
+    }
+    .qr-box img { width: 210px; height: 210px; border-radius: 8px; background: #fff; }
+    .notice {
+      background: var(--green-soft);
+      color: var(--green-dark);
+      border-radius: 10px;
+      padding: 10px 12px;
+      font-size: 12px;
+      line-height: 1.45;
+      margin-top: 10px;
+    }
+    .notice.warn { background: var(--amber-soft); color: var(--amber); }
+    .logs {
+      max-height: 260px;
+      overflow-y: auto;
+      font-family: Consolas, monospace;
+      font-size: 12px;
+      background: #0d1f16;
+      color: #dcf2e5;
+      border-radius: 12px;
+      padding: 12px;
+    }
+    .log-line { padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.08); }
+    .log-ok { color: #86efac; }
+    .log-warn { color: #fde68a; }
+    .log-error { color: #fca5a5; }
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: var(--green-dark);
+      color: #fff;
+      padding: 11px 16px;
+      border-radius: 12px;
+      font-size: 13px;
+      font-weight: 600;
+      box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+      display: none;
+      z-index: 99;
+    }
+    #toast.err { background: var(--red); }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>CAFAAS Desktop Auto-Sender</h1>
+      <p>WhatsApp (QR — Xad la'aan, $0/bil) &amp; Email (Gmail/SMTP) OTP Dispatcher</p>
+    </div>
+    <div class="top-actions">
+      <button id="toggleAutoBtn" class="btn btn-toggle-on" onclick="toggleAuto()">Auto-Send: ON</button>
+      <button class="btn btn-outline" onclick="pollNow()">↻ Hubi Hadda</button>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section class="kpis">
+      <div class="kpi"><label>WhatsApp Sugaya</label><strong id="kpiWaPending">0</strong></div>
+      <div class="kpi"><label>WhatsApp La Diray</label><strong id="kpiWaSent">0</strong></div>
+      <div class="kpi"><label>Email Sugaya</label><strong id="kpiEmailPending">0</strong></div>
+      <div class="kpi"><label>Email La Diray</label><strong id="kpiEmailSent">0</strong></div>
+      <div class="kpi"><label>Fashilmay</label><strong id="kpiFailed">0</strong></div>
+    </section>
+
+    <section class="grid">
+      <!-- 1. Server & Admin Login -->
+      <div class="card">
+        <h2>
+          <span>1. Xiriirka Server-ka CAFAAS</span>
+          <span id="authBadge" class="pill warn">Ma xirna</span>
+        </h2>
+        <p class="sub">Ku xir akoonka Admin-ka si app-ku u soo qaado fariimaha OTP ee sugaya.</p>
+
+        <div id="loginFormWrap">
+          <div class="field">
+            <label>Server URL</label>
+            <input id="serverUrl" value="https://cafaas-api.onrender.com" />
+          </div>
+          <div class="row">
+            <div class="field">
+              <label>Taleefanka Admin-ka</label>
+              <input id="adminPhone" placeholder="+252610000001" />
+            </div>
+            <div class="field">
+              <label>Furaha Sirta ah</label>
+              <input id="adminPassword" type="password" placeholder="Password" />
+            </div>
+          </div>
+          <button class="btn btn-primary" onclick="doLogin()">Soo Gal Admin-ka</button>
+        </div>
+
+        <div id="loggedInWrap" style="display:none;">
+          <div class="notice">
+            <strong>Ku xiran:</strong> <span id="adminDisplay"></span><br />
+            <strong>Server:</strong> <span id="serverDisplay"></span><br />
+            <strong>Mode:</strong> WhatsApp = <code id="waMode">?</code> | Email = <code id="emailMode">?</code>
+          </div>
+          <div class="notice warn" id="modeHint" style="display:none;">
+            Si Desktop Sender-ku ugu diro fariimaha si xad la'aan ah, gudaha <strong>Admin → Settings</strong> ka dhig <code>whatsapp_mode = admin_queue</code> (halkii aad Green API u isticmaali lahayd).
+          </div>
+          <div class="actions">
+            <button class="btn btn-danger" onclick="doLogout()">Ka Bax (Logout)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 2. WhatsApp QR Pairing -->
+      <div class="card">
+        <h2>
+          <span>2. WhatsApp-ka Admin-ka (QR)</span>
+          <span id="waBadge" class="pill warn">Xirmaya...</span>
+        </h2>
+        <p class="sub">Scan garee hal mar kaliya: WhatsApp → Linked Devices → Link a Device.</p>
+
+        <div id="waQrBox" class="qr-box" style="display:none;">
+          <img id="waQrImg" alt="WhatsApp QR Code" />
+          <div style="font-size:12px;color:#355244;margin-top:6px;">Ku scan WhatsApp-ka lambarka OTP-ga</div>
+        </div>
+
+        <div id="waConnectedBox" class="notice" style="display:none;">
+          <strong>✅ Diyaar:</strong> WhatsApp wuxuu ku xiran yahay <strong id="waPhoneDisplay"></strong>. Fariimaha OTP si otomaatig ah ayay u baxayaan (2–3s u dhexeeya).
+        </div>
+
+        <div id="waErrorBox" class="notice warn" style="display:none;"></div>
+
+        <div class="row" style="margin-top:10px;">
+          <div class="field">
+            <label>Lambar Tijaabo (+252...)</label>
+            <input id="testWaPhone" placeholder="+252619232487" />
+          </div>
+          <div class="field" style="display:flex;align-items:flex-end;">
+            <button class="btn btn-primary" style="width:100%;justify-content:center;" onclick="testWhatsApp()">Tijaabi WhatsApp</button>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-outline" onclick="reconnectWa()">Dib u Xir</button>
+          <button class="btn btn-danger" onclick="logoutWa()">Beddel Lambar (Logout QR)</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid">
+      <!-- 3. Local Email / Gmail SMTP Config -->
+      <div class="card">
+        <h2>
+          <span>3. Email OTP (Gmail / SMTP Local)</span>
+          <span id="emailBadge" class="pill warn">Ma xirna</span>
+        </h2>
+        <p class="sub">Sirta Email-ka kombiyuutarkaaga oo kaliya ayay ku kaydsantaa (<code>config.json</code>) — server-ka looma diro.</p>
+
+        <div class="row">
+          <div class="field">
+            <label>SMTP Host</label>
+            <input id="smtpHost" value="smtp.gmail.com" />
+          </div>
+          <div class="field">
+            <label>Port (465 SSL / 587 TLS)</label>
+            <input id="smtpPort" type="number" value="465" />
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Email-ka Diraha (Gmail)</label>
+            <input id="smtpUser" type="email" placeholder="cafaas@gmail.com" />
+          </div>
+          <div class="field">
+            <label id="smtpPassLabel">Gmail App Password</label>
+            <input id="smtpPass" type="password" placeholder="16 xaraf (App Password)" />
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Magaca Diraha (From, ikhtiyaari)</label>
+            <input id="emailFrom" placeholder="CAFAAS <cafaas@gmail.com>" />
+          </div>
+          <div class="field">
+            <label>Hakadka / Xadka (Ilbiriqsi / Daq.)</label>
+            <div style="display:flex;gap:6px;">
+              <input id="delaySeconds" type="number" min="2" max="20" value="3" title="Delay seconds" />
+              <input id="maxPerMinute" type="number" min="1" max="30" value="15" title="Max per minute" />
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" onclick="saveSettings()">Kaydi Dejimaha Email &amp; Xawaaraha</button>
+        </div>
+
+        <div class="row" style="margin-top:12px;">
+          <div class="field">
+            <label>Email Tijaabo</label>
+            <input id="testEmailTo" type="email" placeholder="tusaale@gmail.com" />
+          </div>
+          <div class="field" style="display:flex;align-items:flex-end;">
+            <button class="btn btn-outline" style="width:100%;justify-content:center;" onclick="testEmail()">Tijaabi Email</button>
+          </div>
+        </div>
+        <div class="notice">
+          <strong>Gmail App Password:</strong> Tag <em>myaccount.google.com/apppasswords</em> (shid 2-Step Verification marka hore), abuur 16-xaraf App Password, kadibna ku dheji meesha sare.
+        </div>
+      </div>
+
+      <!-- 4. Live Masked Activity Log -->
+      <div class="card">
+        <h2>
+          <span>4. Dhaqdhaqaaqa Tooska ah (Logs)</span>
+          <span id="pollInfo" style="font-size:11.5px;color:#52695c;font-weight:500;">—</span>
+        </h2>
+        <p class="sub">Koodadka OTP mar walba waa la qariyaa (<code>••••••</code>) amniga awgiis.</p>
+        <div class="logs" id="logsBox">Sugaya dhaqdhaqaaq...</div>
+        <div class="notice warn">
+          <strong>Xusuusin muhiim ah:</strong> Kombiyuutarkan waa inuu shidan yahay oo internet leeyahay si WhatsApp OTP u baxo. Ha u dirin spam si aadan halis ugu gelin xayiraadda lambarka WhatsApp-ka.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <div id="toast"></div>
+
+  <script>
+    let hydrated = false;
+
+    function toast(msg, err = false) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.className = err ? 'err' : '';
+      el.style.display = 'block';
+      clearTimeout(window.__t);
+      window.__t = setTimeout(() => { el.style.display = 'none'; }, 3800);
+    }
+
+    async function api(url, body) {
+      const opts = body !== undefined
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+        : {};
+      const res = await fetch(url, opts);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+      return data;
+    }
+
+    function setPill(id, text, cls) {
+      const el = document.getElementById(id);
+      el.textContent = text;
+      el.className = 'pill ' + cls;
+    }
+
+    async function refresh() {
+      try {
+        const s = await api('/api/status');
+        document.getElementById('kpiWaPending').textContent = s.wa.pending;
+        document.getElementById('kpiWaSent').textContent = s.wa.sent;
+        document.getElementById('kpiEmailPending').textContent = s.email.pending;
+        document.getElementById('kpiEmailSent').textContent = s.email.sent;
+        document.getElementById('kpiFailed').textContent = s.failedCount;
+
+        const autoBtn = document.getElementById('toggleAutoBtn');
+        autoBtn.textContent = s.autoSend ? 'Auto-Send: ON' : 'Auto-Send: OFF';
+        autoBtn.className = 'btn ' + (s.autoSend ? 'btn-toggle-on' : 'btn-toggle-off');
+
+        // Auth UI
+        if (s.authenticated) {
+          setPill('authBadge', 'Ku xiran', 'ok');
+          document.getElementById('loginFormWrap').style.display = 'none';
+          document.getElementById('loggedInWrap').style.display = 'block';
+          document.getElementById('adminDisplay').textContent = (s.adminName || 'Admin') + ' (' + s.adminPhone + ')';
+          document.getElementById('serverDisplay').textContent = s.serverUrl;
+          document.getElementById('waMode').textContent = s.wa.serverMode;
+          document.getElementById('emailMode').textContent = s.email.serverMode;
+          document.getElementById('modeHint').style.display =
+            s.wa.serverMode && s.wa.serverMode !== 'admin_queue' && s.wa.serverMode !== 'unknown'
+              ? 'block'
+              : 'none';
+        } else {
+          setPill('authBadge', 'Ma xirna', 'warn');
+          document.getElementById('loginFormWrap').style.display = 'block';
+          document.getElementById('loggedInWrap').style.display = 'none';
+        }
+
+        // WhatsApp UI
+        const qrBox = document.getElementById('waQrBox');
+        const okBox = document.getElementById('waConnectedBox');
+        const errBox = document.getElementById('waErrorBox');
+        if (s.wa.state === 'connected') {
+          setPill('waBadge', 'Diyaar ✓', 'ok');
+          qrBox.style.display = 'none';
+          okBox.style.display = 'block';
+          document.getElementById('waPhoneDisplay').textContent = s.wa.phone || 'Connected';
+        } else if (s.wa.state === 'qr' && s.wa.qrDataUrl) {
+          setPill('waBadge', 'Scan QR', 'warn');
+          qrBox.style.display = 'block';
+          document.getElementById('waQrImg').src = s.wa.qrDataUrl;
+          okBox.style.display = 'none';
+        } else if (s.wa.state === 'connecting') {
+          setPill('waBadge', 'Xirmaya...', 'warn');
+          qrBox.style.display = 'none';
+          okBox.style.display = 'none';
+        } else {
+          setPill('waBadge', s.wa.state === 'logged_out' ? 'Logged Out' : 'Go\'an', 'err');
+          qrBox.style.display = 'none';
+          okBox.style.display = 'none';
+        }
+        if (s.wa.lastError) {
+          errBox.textContent = s.wa.lastError;
+          errBox.style.display = 'block';
+        } else {
+          errBox.style.display = 'none';
+        }
+
+        // Email UI
+        if (s.email.configured) {
+          setPill('emailBadge', 'Diyaar ✓', 'ok');
+        } else {
+          setPill('emailBadge', 'Ma xirna', 'warn');
+        }
+        document.getElementById('smtpPassLabel').textContent =
+          s.email.hasSmtpPass ? 'Gmail App Password (Waa kaydsan yahay)' : 'Gmail App Password';
+
+        if (!hydrated) {
+          document.getElementById('serverUrl').value = s.serverUrl || '';
+          document.getElementById('adminPhone').value = s.adminPhone || '';
+          document.getElementById('smtpHost').value = s.email.smtpHost || 'smtp.gmail.com';
+          document.getElementById('smtpPort').value = s.email.smtpPort || 465;
+          document.getElementById('smtpUser').value = s.email.smtpUser || '';
+          document.getElementById('emailFrom').value = s.email.emailFrom || '';
+          document.getElementById('delaySeconds').value = s.delaySeconds || 3;
+          document.getElementById('maxPerMinute').value = s.maxPerMinute || 15;
+          hydrated = true;
+        }
+
+        document.getElementById('pollInfo').textContent = s.lastPollError
+          ? ('Khalad: ' + s.lastPollError)
+          : s.lastPollAt
+            ? ('Hubintii u dambeysay: ' + s.lastPollAt.replace('T', ' ').slice(11, 19))
+            : '—';
+
+        const logsBox = document.getElementById('logsBox');
+        if (!s.logs || s.logs.length === 0) {
+          logsBox.textContent = 'Wali ma jiro dhaqdhaqaaq.';
+        } else {
+          logsBox.innerHTML = s.logs.map((l) => {
+            const cls = l.level === 'ok' ? 'log-ok' : l.level === 'warn' ? 'log-warn' : l.level === 'error' ? 'log-error' : '';
+            const t = String(l.time || '').slice(11, 19);
+            const esc = (v) => String(v).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+            return `<div class="log-line ${cls}">[${t}] [${esc(l.channel)}] ${esc(l.message)}</div>`;
+          }).join('');
+        }
+      } catch {
+        setPill('authBadge', 'App Offline', 'err');
+      }
+    }
+
+    async function doLogin() {
+      try {
+        await api('/api/login', {
+          serverUrl: document.getElementById('serverUrl').value,
+          phone: document.getElementById('adminPhone').value,
+          password: document.getElementById('adminPassword').value,
+        });
+        document.getElementById('adminPassword').value = '';
+        toast('Admin si guul ah ayuu ugu xirmay!');
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function doLogout() {
+      await api('/api/logout', {});
+      toast('Waad ka baxday.');
+      refresh();
+    }
+
+    async function toggleAuto() {
+      try {
+        const r = await api('/api/toggle-auto', {});
+        toast(r.autoSend ? 'Auto-Send waa la shiday.' : 'Auto-Send waa la hakiyay.');
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function pollNow() {
+      try {
+        await api('/api/poll-now', {});
+        toast('Liiska OTP waa la hubiyay.');
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function saveSettings() {
+      try {
+        const port = Number(document.getElementById('smtpPort').value) || 465;
+        await api('/api/config', {
+          smtpHost: document.getElementById('smtpHost').value,
+          smtpPort: port,
+          smtpSecure: port === 465,
+          smtpUser: document.getElementById('smtpUser').value,
+          smtpPass: document.getElementById('smtpPass').value,
+          emailFrom: document.getElementById('emailFrom').value,
+          delaySeconds: Number(document.getElementById('delaySeconds').value) || 3,
+          maxPerMinute: Number(document.getElementById('maxPerMinute').value) || 15,
+        });
+        document.getElementById('smtpPass').value = '';
+        toast('Dejimaha Email-ka & xawaaraha waa la kaydiyay!');
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function testWhatsApp() {
+      try {
+        const r = await api('/api/test-whatsapp', { toPhone: document.getElementById('testWaPhone').value });
+        toast(r.message);
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function testEmail() {
+      try {
+        const r = await api('/api/test-email', { toEmail: document.getElementById('testEmailTo').value });
+        toast(r.message);
+        refresh();
+      } catch (e) { toast(e.message, true); }
+    }
+
+    async function reconnectWa() {
+      await api('/api/wa/reconnect', {});
+      toast('WhatsApp dib ayaa loo xirayaa...');
+      refresh();
+    }
+
+    async function logoutWa() {
+      if (!confirm('Ma hubtaa inaad beddesho lambarka WhatsApp-ka (QR cusub)?')) return;
+      await api('/api/wa/logout', {});
+      toast('Fadhigii hore waa la tirtiray — sug QR cusub.');
+      refresh();
+    }
+
+    refresh();
+    setInterval(refresh, 2500);
+  </script>
+</body>
+</html>

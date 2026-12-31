@@ -8,7 +8,7 @@ export interface SettingDefinition {
   key: string;
   value: string;
   value_type: SettingValueType;
-  category: 'brand' | 'apps' | 'rebooking' | 'booking' | 'payments' | 'sms' | 'whatsapp' | 'terms';
+  category: 'brand' | 'apps' | 'rebooking' | 'booking' | 'payments' | 'sms' | 'whatsapp' | 'email' | 'terms';
   label_so: string;
   description_so: string;
 }
@@ -279,7 +279,32 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     category: 'whatsapp',
     label_so: 'Habka Dirista WhatsApp',
     description_so:
-      'ultramsg / greenapi / evolution = ku xir +252619232487 QR code (100% zero-tap otomaatig); cloud_api = Meta Cloud API (rasmi & zero-tap); webhook = gateway kale; admin_queue = 1-tap gudaha app-ka Admin.',
+      'admin_queue = Desktop Sender (PC, $0/bil, xad la\'aan) ama 1-tap gudaha app-ka Admin; greenapi / ultramsg / evolution = QR-linked gateway; cloud_api = Meta Cloud API; webhook = gateway kale.',
+  },
+  {
+    key: 'email_otp_enabled',
+    value: 'true',
+    value_type: 'boolean',
+    category: 'email',
+    label_so: 'Shid OTP-ga Email-ka',
+    description_so: 'U oggolow isticmaalayaasha inay koodka OTP & Forgot Password ku helaan Email ahaan.',
+  },
+  {
+    key: 'email_mode',
+    value: config.email.defaultMode,
+    value_type: 'string',
+    category: 'email',
+    label_so: 'Habka Dirista Email-ka',
+    description_so:
+      'admin_queue = ku kaydi Email Outbox si Desktop Sender (Gmail SMTP local) ama Admin u diro; smtp = server SMTP toos ah; resend = Resend API (3,000/bil bilaash); brevo = Brevo API (300/maalin bilaash).',
+  },
+  {
+    key: 'email_from',
+    value: config.email.from,
+    value_type: 'string',
+    category: 'email',
+    label_so: 'Cinwaanka Diraha Email-ka (From)',
+    description_so: 'Tusaale: CAFAAS <noreply@cafaas.so> ama email-ka Gmail ee la xaqiijiyay.',
   },
   {
     key: 'app_version',
@@ -481,6 +506,8 @@ export function getPublicConfig() {
     whatsappOtpEnabled: getSettingBoolean('whatsapp_otp_enabled', true),
     whatsappSenderPhone: getSettingString('whatsapp_sender_phone', config.whatsapp.senderPhone),
     whatsappMode: getSettingString('whatsapp_mode', config.whatsapp.defaultMode),
+    emailOtpEnabled: getSettingBoolean('email_otp_enabled', true),
+    emailMode: getSettingString('email_mode', config.email.defaultMode),
     appVersion: getSettingString('app_version', '2.0.0'),
     passengerApkUrl: getSettingString('passenger_apk_url', '/downloads/CAFAAS-Passenger.apk'),
     driverApkUrl: getSettingString('driver_apk_url', '/downloads/CAFAAS-Driver.apk'),
