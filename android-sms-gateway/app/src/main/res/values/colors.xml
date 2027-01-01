@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="cafaas_green">#0B6B43</color>
+    <color name="cafaas_green_dark">#084F32</color>
+    <color name="cafaas_green_soft">#DCFCE7</color>
+    <color name="cafaas_bg">#F3F7F4</color>
+    <color name="cafaas_text">#0F172A</color>
+    <color name="cafaas_muted">#64748B</color>
+    <color name="cafaas_border">#CBD5E1</color>
+    <color name="cafaas_amber_bg">#FEF3C7</color>
+    <color name="cafaas_amber_text">#92400E</color>
+    <color name="cafaas_red">#B91C1C</color>
+</resources>

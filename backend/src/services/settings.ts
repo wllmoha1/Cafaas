@@ -245,8 +245,9 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     value: config.sms.defaultMode,
     value_type: 'string',
     category: 'sms',
-    label_so: 'Qaabka SMS-ka (sandbox/live)',
-    description_so: 'sandbox = ku kaydi SMS Outbox gudaha Admin-ka; live = u dir HTTP SMS Gateway.',
+    label_so: 'Qaabka Dirista SMS-ka',
+    description_so:
+      'sim_gateway = SIM Card-kaaga (CAFAAS SMS Gateway APK — $0/bil, toos!); textbee = TextBee Android SIM API; live = HTTP SMS Gateway shirkad; sandbox = tijaabo (Log kaliya).',
   },
   {
     key: 'sms_sender_id',

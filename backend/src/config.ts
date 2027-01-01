@@ -32,10 +32,17 @@ export const config = {
   },
 
   sms: {
-    defaultMode: (process.env.SMS_MODE ?? 'sandbox') as 'sandbox' | 'live',
+    defaultMode: (process.env.SMS_MODE ?? 'sandbox') as
+      | 'sandbox'
+      | 'sim_gateway'
+      | 'textbee'
+      | 'live',
     gatewayUrl: process.env.SMS_GATEWAY_URL ?? '',
     apiKey: process.env.SMS_API_KEY ?? '',
     senderId: process.env.SMS_SENDER_ID ?? 'CAFAAS',
+    simGatewayKey: process.env.SMS_SIM_GATEWAY_KEY ?? '',
+    textbeeDeviceId: process.env.TEXTBEE_DEVICE_ID ?? '',
+    textbeeApiKey: process.env.TEXTBEE_API_KEY ?? '',
   },
 
   whatsapp: {

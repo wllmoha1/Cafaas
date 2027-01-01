@@ -903,4 +903,186 @@ describe('CAFAAS API End-to-End', () => {
       body: JSON.stringify({ mode: 'admin_queue', clearSmtpPass: true }),
     });
   });
+
+  it('queues SIM Card SMS Gateway jobs, pushes SSE events, verifies gateway key auth, scrubs OTP on ack, and supports retry/cancel', async () => {
+    // Switch SMS mode to sim_gateway and generate a fresh gateway key
+    const cfgSave = await api('/api/admin/sms/config', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        mode: 'sim_gateway',
+        simSlot: 1,
+        delaySeconds: 2,
+        maxPerMinute: 20,
+        regenerateGatewayKey: true,
+      }),
+    });
+    assert.equal(cfgSave.status, 200);
+    const gwKey = String(cfgSave.data.newGatewayKey ?? '');
+    assert.ok(gwKey.startsWith('cafaas_sms_'));
+    assert.equal(cfgSave.data.config.mode, 'sim_gateway');
+    assert.equal(cfgSave.data.config.simSlot, 1);
+    assert.equal(cfgSave.data.config.simGatewayConfigured, true);
+
+    // Never leak gateway key via GET /api/admin/sms/config, /api/config, or /api/admin/settings
+    const cfgGet = await api('/api/admin/sms/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(cfgGet.status, 200);
+    assert.equal(JSON.stringify(cfgGet.data).includes(gwKey), false);
+    const pubCfg = await api('/api/config');
+    assert.equal(JSON.stringify(pubCfg.data).includes(gwKey), false);
+    const allSettings = await api('/api/admin/settings', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(JSON.stringify(allSettings.data).includes(gwKey), false);
+
+    // Bad or missing gateway key returns 401
+    const badPing = await api('/api/sms-gateway/ping');
+    assert.equal(badPing.status, 401);
+    const wrongPing = await api('/api/sms-gateway/ping', {
+      headers: { 'X-Gateway-Key': 'wrong_key_12345' },
+    });
+    assert.equal(wrongPing.status, 401);
+
+    // Valid heartbeat updates deviceOnline=true and device metadata
+    const hb = await api('/api/sms-gateway/heartbeat', {
+      method: 'POST',
+      headers: { 'X-Gateway-Key': gwKey },
+      body: JSON.stringify({
+        deviceName: 'Samsung A14 SIM',
+        battery: 88,
+        charging: true,
+        simInfo: 'SIM1: Hormuud | SIM2: Somnet',
+        simSlot: 1,
+      }),
+    });
+    assert.equal(hb.status, 200);
+    assert.equal(hb.data.ok, true);
+
+    const statusNow = await api('/api/admin/sms/config', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(statusNow.data.deviceOnline, true);
+    assert.equal(statusNow.data.device.deviceName, 'Samsung A14 SIM');
+    assert.equal(statusNow.data.device.battery, 88);
+
+    // Open SSE stream on /api/sms-gateway/stream and confirm instant sms_queued push
+    const abortCtrl = new AbortController();
+    const sseRes = await fetch(`${baseUrl}/api/sms-gateway/stream`, {
+      headers: { 'X-Gateway-Key': gwKey },
+      signal: abortCtrl.signal,
+    });
+    assert.equal(sseRes.status, 200);
+    assert.ok((sseRes.headers.get('content-type') ?? '').includes('text/event-stream'));
+    const reader = sseRes.body!.getReader();
+    const decoder = new TextDecoder();
+    const connectedChunk = decoder.decode((await reader.read()).value);
+    assert.ok(connectedChunk.includes('event: connected'));
+
+    // Queue manual SMS -> PENDING + triggers sms_queued event
+    const sendRes = await api('/api/admin/sms/send', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        toPhone: '+252615998877',
+        message: 'CAFAAS: Tijaabo SMS sim card ah!',
+        simSlot: 2,
+      }),
+    });
+    assert.equal(sendRes.status, 201);
+    const smsId = String(sendRes.data.log.id);
+    assert.equal(sendRes.data.log.status, 'PENDING');
+    assert.equal(sendRes.data.log.provider_mode, 'sim_gateway');
+    assert.equal(sendRes.data.log.sim_slot, 2);
+
+    const queuedChunk = decoder.decode((await reader.read()).value);
+    assert.ok(queuedChunk.includes('event: sms_queued'));
+    assert.ok(queuedChunk.includes(smsId));
+    abortCtrl.abort();
+
+    // Phone fetches pending queue
+    const pendingRes = await api('/api/sms-gateway/pending', {
+      headers: { 'X-Gateway-Key': gwKey },
+    });
+    assert.equal(pendingRes.status, 200);
+    const found = (pendingRes.data.items as Array<{ id: string; sim_slot: number; to_phone: string }>).find(
+      (i) => i.id === smsId,
+    );
+    assert.ok(found);
+    assert.equal(found.sim_slot, 2);
+    assert.equal(found.to_phone, '+252615998877');
+
+    // Phone reports FAILED -> admin retries -> phone acks SENT
+    const failAck = await api(`/api/sms-gateway/ack/${smsId}`, {
+      method: 'POST',
+      headers: { 'X-Gateway-Key': gwKey },
+      body: JSON.stringify({ ok: false, errorMessage: 'RESULT_ERROR_NO_SERVICE' }),
+    });
+    assert.equal(failAck.status, 200);
+
+    const retryRes = await api(`/api/admin/sms/outbox/${smsId}/retry`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(retryRes.status, 200);
+
+    const okAck = await api(`/api/sms-gateway/ack/${smsId}`, {
+      method: 'POST',
+      headers: { 'X-Gateway-Key': gwKey },
+      body: JSON.stringify({ ok: true, externalId: 'SIM-TEST-001', simSlot: 2 }),
+    });
+    assert.equal(okAck.status, 200);
+
+    // Verify OTP scrubbing when OTP template is acknowledged via sendSms + ack
+    const { sendSms } = await import('../src/services/sms.js');
+    const otpSent = await sendSms({
+      toPhone: '+252615000111',
+      template: 'OTP_LOGIN',
+      message: 'CAFAAS: Koodkaaga OTP waa 482913. Ha la wadaagin qofna.',
+    });
+    assert.equal(otpSent.status, 'PENDING');
+    await api(`/api/sms-gateway/ack/${otpSent.id}`, {
+      method: 'POST',
+      headers: { 'X-Gateway-Key': gwKey },
+      body: JSON.stringify({ status: 'SENT' }),
+    });
+    const logsRes = await api('/api/admin/sms-logs', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    const scrubbedOtp = (logsRes.data.logs as Array<{ id: string; status: string; message: string }>).find(
+      (l) => l.id === otpSent.id,
+    );
+    assert.ok(scrubbedOtp);
+    assert.equal(scrubbedOtp.status, 'SENT');
+    assert.equal(scrubbedOtp.message.includes('482913'), false);
+
+    // Verify cancel on a queued test SMS
+    const testSms = await api('/api/admin/sms/test', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ toPhone: '+252615111222' }),
+    });
+    assert.equal(testSms.status, 200);
+    assert.equal(testSms.data.status, 'PENDING');
+    const cancelRes = await api(`/api/admin/sms/outbox/${testSms.data.log.id}/cancel`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(cancelRes.status, 200);
+
+    // Verify overview includes pendingSms metric
+    const ov = await api('/api/admin/overview', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(ov.status, 200);
+    assert.equal(typeof ov.data.metrics.pendingSms, 'number');
+
+    // Restore sandbox mode
+    await api('/api/admin/sms/config', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ mode: 'sandbox' }),
+    });
+  });
 });

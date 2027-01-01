@@ -325,6 +325,15 @@ export function initSchema(db: DatabaseSync): void {
   if (!colNames.has('dial_uri')) {
     db.exec('ALTER TABLE payments ADD COLUMN dial_uri TEXT;');
   }
+
+  const smsCols = db.prepare('PRAGMA table_info(sms_logs)').all() as Array<{ name: string }>;
+  const smsColNames = new Set(smsCols.map((c) => c.name));
+  if (!smsColNames.has('sim_slot')) {
+    db.exec('ALTER TABLE sms_logs ADD COLUMN sim_slot INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!smsColNames.has('sent_at')) {
+    db.exec('ALTER TABLE sms_logs ADD COLUMN sent_at TEXT;');
+  }
 }
 
 export function writeAuditLog(params: {

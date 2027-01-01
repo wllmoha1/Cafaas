@@ -6,6 +6,7 @@ backend/data
 admin-web/dist
 mobile
 desktop-whatsapp-sender
+android-sms-gateway
 apk
 cafaas-infinityfree-upload
 *.zip

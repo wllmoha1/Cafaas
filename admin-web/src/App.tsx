@@ -73,6 +73,64 @@ export default function App() {
   const [users, setUsers] = useState<Array<Record<string, unknown>>>([]);
   const [payments, setPayments] = useState<Array<Record<string, unknown>>>([]);
   const [smsLogs, setSmsLogs] = useState<Array<Record<string, unknown>>>([]);
+  const [smsMeta, setSmsMeta] = useState<{
+    mode: string;
+    senderId: string;
+    simSlot: number;
+    delaySeconds: number;
+    maxPerMinute: number;
+    simGatewayConfigured: boolean;
+    gatewayKeyPreview: string | null;
+    textbeeConfigured: boolean;
+    httpGatewayConfigured: boolean;
+    deviceOnline: boolean;
+    device: {
+      deviceName: string;
+      battery: number | null;
+      charging: boolean;
+      simInfo: string;
+      simSlot: number;
+      appVersion: string;
+      lastSeenAt: string;
+    } | null;
+    stats: {
+      pendingCount: number;
+      sentCount: number;
+      failedCount: number;
+      sessionSent: number;
+      sessionFailed: number;
+    };
+  }>({
+    mode: 'sandbox',
+    senderId: 'CAFAAS',
+    simSlot: 0,
+    delaySeconds: 3,
+    maxPerMinute: 15,
+    simGatewayConfigured: false,
+    gatewayKeyPreview: null,
+    textbeeConfigured: false,
+    httpGatewayConfigured: false,
+    deviceOnline: false,
+    device: null,
+    stats: { pendingCount: 0, sentCount: 0, failedCount: 0, sessionSent: 0, sessionFailed: 0 },
+  });
+  const [smsCfgForm, setSmsCfgForm] = useState({
+    mode: 'sim_gateway',
+    senderId: 'CAFAAS',
+    simSlot: '0',
+    delaySeconds: '3',
+    maxPerMinute: '15',
+    gatewayUrl: '',
+    apiKey: '',
+    hasApiKey: false,
+    textbeeDeviceId: '',
+    textbeeApiKey: '',
+    hasTextbeeApiKey: false,
+  });
+  const [smsCfgSaving, setSmsCfgSaving] = useState(false);
+  const [newGatewayKeyBanner, setNewGatewayKeyBanner] = useState<string | null>(null);
+  const [smsTestPhone, setSmsTestPhone] = useState('+252619232487');
+  const [smsTesting, setSmsTesting] = useState(false);
   const [whatsappOutbox, setWhatsappOutbox] = useState<Array<Record<string, unknown>>>([]);
   const [whatsappMeta, setWhatsappMeta] = useState<{
     mode: string;
@@ -169,7 +227,7 @@ export default function App() {
     minPriceUsd: '5',
     maxPriceUsd: '50',
   });
-  const [manualSms, setManualSms] = useState({ toPhone: '', message: '' });
+  const [manualSms, setManualSms] = useState({ toPhone: '', message: '', simSlot: '0' });
   const [overrideModal, setOverrideModal] = useState<Record<string, unknown> | null>(null);
   const [overrideForm, setOverrideForm] = useState({ newTripId: '', newSeatNumber: '1', waivePenalty: true });
   const [tripEditModal, setTripEditModal] = useState<Record<string, unknown> | null>(null);
@@ -221,6 +279,7 @@ export default function App() {
         users: Array<Record<string, unknown>>;
         payments: Array<Record<string, unknown>>;
         smsLogs: Array<Record<string, unknown>>;
+        smsMeta?: typeof smsMeta;
         whatsappOutbox?: Array<Record<string, unknown>>;
         whatsappMeta?: {
           mode: string;
@@ -258,6 +317,7 @@ export default function App() {
       setUsers(data.users ?? []);
       setPayments(data.payments ?? []);
       setSmsLogs(data.smsLogs ?? []);
+      if (data.smsMeta) setSmsMeta(data.smsMeta);
       setWhatsappOutbox(data.whatsappOutbox ?? []);
       if (data.whatsappMeta) setWhatsappMeta(data.whatsappMeta);
       setEmailOutbox(data.emailOutbox ?? []);
@@ -351,6 +411,81 @@ export default function App() {
     if (!token || tab !== 'email') return;
     loadEmailConfig();
   }, [token, tab, loadEmailConfig]);
+
+  const loadSmsConfig = useCallback(async () => {
+    if (!token) return;
+    try {
+      const c = await apiFetch<typeof smsMeta & {
+        gatewayUrl?: string;
+        hasApiKey?: boolean;
+        textbeeDeviceId?: string;
+        hasTextbeeApiKey?: boolean;
+      }>('/api/admin/sms/config');
+      setSmsMeta({
+        mode: c.mode,
+        senderId: c.senderId,
+        simSlot: c.simSlot,
+        delaySeconds: c.delaySeconds,
+        maxPerMinute: c.maxPerMinute,
+        simGatewayConfigured: c.simGatewayConfigured,
+        gatewayKeyPreview: c.gatewayKeyPreview,
+        textbeeConfigured: c.textbeeConfigured,
+        httpGatewayConfigured: c.httpGatewayConfigured,
+        deviceOnline: c.deviceOnline,
+        device: c.device,
+        stats: c.stats,
+      });
+      setSmsCfgForm((prev) => ({
+        ...prev,
+        mode: c.mode || 'sandbox',
+        senderId: c.senderId || 'CAFAAS',
+        simSlot: String(c.simSlot ?? 0),
+        delaySeconds: String(c.delaySeconds ?? 3),
+        maxPerMinute: String(c.maxPerMinute ?? 15),
+        gatewayUrl: c.gatewayUrl || '',
+        apiKey: '',
+        hasApiKey: Boolean(c.hasApiKey),
+        textbeeDeviceId: c.textbeeDeviceId || '',
+        textbeeApiKey: '',
+        hasTextbeeApiKey: Boolean(c.hasTextbeeApiKey),
+      }));
+    } catch {
+      // Ignore transient error
+    }
+  }, [token]);
+
+  const refreshSmsLogs = useCallback(async () => {
+    if (!token) return;
+    try {
+      const r = await apiFetch<typeof smsMeta & { logs: Array<Record<string, unknown>> }>('/api/admin/sms-logs');
+      setSmsLogs(r.logs ?? []);
+      setSmsMeta({
+        mode: r.mode,
+        senderId: r.senderId,
+        simSlot: r.simSlot,
+        delaySeconds: r.delaySeconds,
+        maxPerMinute: r.maxPerMinute,
+        simGatewayConfigured: r.simGatewayConfigured,
+        gatewayKeyPreview: r.gatewayKeyPreview,
+        textbeeConfigured: r.textbeeConfigured,
+        httpGatewayConfigured: r.httpGatewayConfigured,
+        deviceOnline: r.deviceOnline,
+        device: r.device,
+        stats: r.stats,
+      });
+    } catch {
+      // Ignore transient poll error
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || tab !== 'sms') return;
+    loadSmsConfig();
+    const id = window.setInterval(() => {
+      refreshSmsLogs();
+    }, 4000);
+    return () => window.clearInterval(id);
+  }, [token, tab, loadSmsConfig, refreshSmsLogs]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -502,7 +637,7 @@ export default function App() {
     { id: 'payments', label: 'Lacag-bixinta' },
     { id: 'whatsapp', label: 'WhatsApp OTP', badge: Number(metrics.pendingWhatsappOtp ?? 0) || undefined },
     { id: 'email', label: 'Email OTP', badge: Number(metrics.pendingEmailOtp ?? 0) || undefined },
-    { id: 'sms', label: 'SMS Outbox' },
+    { id: 'sms', label: 'SMS Outbox', badge: Number(metrics.pendingSms ?? 0) || undefined },
     { id: 'messages', label: 'Fariimaha Darawalada', badge: Number(metrics.openContactMessages ?? 0) || undefined },
     { id: 'rebookings', label: 'Taariikhda Badalaadda' },
     { id: 'audit', label: 'Audit Logs' },
@@ -560,12 +695,17 @@ export default function App() {
   async function sendAdminSms(e: React.FormEvent) {
     e.preventDefault();
     try {
-      await apiFetch('/api/admin/sms/send', {
+      const res = await apiFetch<{ message?: string }>('/api/admin/sms/send', {
         method: 'POST',
-        body: JSON.stringify(manualSms),
+        body: JSON.stringify({
+          toPhone: manualSms.toPhone,
+          message: manualSms.message,
+          simSlot: Number(manualSms.simSlot) || 0,
+        }),
       });
-      setManualSms({ toPhone: '', message: '' });
-      notify('SMS-ka waa la diray!');
+      setManualSms((prev) => ({ ...prev, toPhone: '', message: '' }));
+      notify(res.message || 'SMS-ka waa la diray!');
+      refreshSmsLogs();
       loadAll();
     } catch (err) {
       notify(err instanceof Error ? err.message : 'Khalad', true);
@@ -944,7 +1084,17 @@ export default function App() {
                           <option value="waafipay_push">waafipay_push (PIN push mobil kasta / niic)</option>
                           <option value="sandbox">sandbox (Xaqiijin degdeg tijaabo)</option>
                         </select>
-                      ) : s.key === 'payment_mode' || s.key === 'sms_mode' ? (
+                      ) : s.key === 'sms_mode' ? (
+                        <select
+                          value={settingDraft[s.key] ?? 'sandbox'}
+                          onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
+                        >
+                          <option value="sim_gateway">sim_gateway (SIM Card-kaaga — CAFAAS SMS APK, $0/bil!)</option>
+                          <option value="textbee">textbee (TextBee Cloud Android SIM API)</option>
+                          <option value="live">live (HTTP SMS Gateway)</option>
+                          <option value="sandbox">sandbox (Tijaabo — kaydi kaliya)</option>
+                        </select>
+                      ) : s.key === 'payment_mode' ? (
                         <select
                           value={settingDraft[s.key] ?? 'sandbox'}
                           onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
@@ -2004,27 +2154,402 @@ export default function App() {
 
         {tab === 'sms' && (
           <>
+            <div className="panel" style={{ border: '1.5px solid #0b6b43', background: '#f0fdf4' }}>
+              <div className="panel-head" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <h3 style={{ marginBottom: 4 }}>SIM Card SMS Gateway (24/7 — $0/bil)</h3>
+                  <p style={{ margin: 0, fontSize: 13, color: '#334155' }}>
+                    SMS-yada CAFAAS si toos ah ayay uga baxayaan <strong>SIM Card-ka taleefankaaga Android</strong> (Hormuud, Somnet, Telesom, Golis, iwm.) oo loo dirayaa lambar kasta.
+                  </p>
+                </div>
+                <span
+                  className={`badge ${smsMeta.deviceOnline ? 'badge-green' : smsMeta.mode === 'sim_gateway' ? 'badge-amber' : 'badge-gray'}`}
+                  style={{ fontSize: 12.5, padding: '6px 12px' }}
+                >
+                  {smsMeta.deviceOnline
+                    ? `SIM Online ✓${smsMeta.device?.deviceName ? ` — ${smsMeta.device.deviceName}` : ''}${smsMeta.device?.battery != null ? ` (${smsMeta.device.battery}%${smsMeta.device.charging ? '⚡' : ''})` : ''}`
+                    : smsMeta.mode === 'sim_gateway'
+                      ? 'SIM Phone Ma xirna (sugaya APK)'
+                      : `Mode: ${smsMeta.mode}`}
+                </span>
+              </div>
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14 }}>
+                <span className="badge badge-blue">Mode: {smsMeta.mode}</span>
+                <span className="badge badge-amber">Sugaya: {smsMeta.stats.pendingCount}</span>
+                <span className="badge badge-green">La Diray: {smsMeta.stats.sentCount}</span>
+                <span className="badge badge-red">Fashilmay: {smsMeta.stats.failedCount}</span>
+                {smsMeta.device?.simInfo ? (
+                  <span className="badge badge-gray">{smsMeta.device.simInfo}</span>
+                ) : null}
+              </div>
+
+              <div className="form-row">
+                <div className="field">
+                  <label>Qaabka Dirista SMS-ka</label>
+                  <select
+                    value={smsCfgForm.mode}
+                    onChange={(e) => setSmsCfgForm({ ...smsCfgForm, mode: e.target.value })}
+                  >
+                    <option value="sim_gateway">SIM Card-kaaga (CAFAAS SMS Gateway APK — $0/bil!)</option>
+                    <option value="textbee">TextBee API (Cloud Android SIM)</option>
+                    <option value="live">HTTP SMS Gateway (Webhook / API kale)</option>
+                    <option value="sandbox">Sandbox (Tijaabo kaliya — ma diro SMS dhab ah)</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label>Sender ID (HTTP/Sandbox)</label>
+                  <input
+                    value={smsCfgForm.senderId}
+                    onChange={(e) => setSmsCfgForm({ ...smsCfgForm, senderId: e.target.value })}
+                    placeholder="CAFAAS"
+                  />
+                </div>
+              </div>
+
+              {smsCfgForm.mode === 'sim_gateway' ? (
+                <>
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Server URL (ku dheji APK-ga gudahiisa)</label>
+                      <div style={{ display: 'flex', gap: 8 }}>
+                        <input readOnly value={window.location.origin} style={{ background: '#ffffff' }} />
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(window.location.origin);
+                            notify('Server URL waa la koobiyay!');
+                          }}
+                        >
+                          Koobi
+                        </button>
+                      </div>
+                    </div>
+                    <div className="field">
+                      <label>Gateway API Key {smsMeta.gatewayKeyPreview ? `(${smsMeta.gatewayKeyPreview})` : '(Wali lama abuurin)'}</label>
+                      <button
+                        type="button"
+                        className="btn btn-outline"
+                        disabled={smsCfgSaving}
+                        onClick={async () => {
+                          setSmsCfgSaving(true);
+                          try {
+                            const r = await apiFetch<{ newGatewayKey?: string; config: typeof smsMeta }>(
+                              '/api/admin/sms/config',
+                              {
+                                method: 'PUT',
+                                body: JSON.stringify({
+                                  mode: 'sim_gateway',
+                                  simSlot: Number(smsCfgForm.simSlot) || 0,
+                                  delaySeconds: Number(smsCfgForm.delaySeconds) || 3,
+                                  maxPerMinute: Number(smsCfgForm.maxPerMinute) || 15,
+                                  regenerateGatewayKey: true,
+                                }),
+                              },
+                            );
+                            if (r.newGatewayKey) setNewGatewayKeyBanner(r.newGatewayKey);
+                            setSmsMeta(r.config);
+                            notify('Gateway Key cusub waa la abuuray — koobi oo ku dheji APK-ga!');
+                            loadSmsConfig();
+                          } catch (err) {
+                            notify(err instanceof Error ? err.message : 'Khalad', true);
+                          } finally {
+                            setSmsCfgSaving(false);
+                          }
+                        }}
+                      >
+                        Abuur Key Cusub
+                      </button>
+                    </div>
+                  </div>
+
+                  {newGatewayKeyBanner ? (
+                    <div style={{ background: '#fef3c7', border: '1.5px solid #d97706', borderRadius: 10, padding: '12px 14px', marginBottom: 14 }}>
+                      <div style={{ fontWeight: 700, color: '#92400e', marginBottom: 6 }}>
+                        Koobi Key-gan hadda (mar kaliya ayaa la tusayaa amniga dartii):
+                      </div>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                        <code style={{ background: '#fff', padding: '6px 10px', borderRadius: 6, fontSize: 13, wordBreak: 'break-all' }}>
+                          {newGatewayKeyBanner}
+                        </code>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(newGatewayKeyBanner);
+                            notify('Gateway Key waa la koobiyay!');
+                          }}
+                        >
+                          Koobi Key
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-outline btn-sm"
+                          onClick={() => setNewGatewayKeyBanner(null)}
+                        >
+                          Qari
+                        </button>
+                      </div>
+                    </div>
+                  ) : null}
+
+                  <div className="form-row">
+                    <div className="field">
+                      <label>SIM Slot (Taleefan Dual-SIM ah)</label>
+                      <select
+                        value={smsCfgForm.simSlot}
+                        onChange={(e) => setSmsCfgForm({ ...smsCfgForm, simSlot: e.target.value })}
+                      >
+                        <option value="0">Default (SIM-ka caadiga ah)</option>
+                        <option value="1">SIM 1</option>
+                        <option value="2">SIM 2</option>
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label>Hakadka u dhexeeya SMS-yada (ilbiriqsi)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={30}
+                        value={smsCfgForm.delaySeconds}
+                        onChange={(e) => setSmsCfgForm({ ...smsCfgForm, delaySeconds: e.target.value })}
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Xadka SMS / daqiiqad</label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        value={smsCfgForm.maxPerMinute}
+                        onChange={(e) => setSmsCfgForm({ ...smsCfgForm, maxPerMinute: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div style={{ background: '#dcfce7', color: '#166534', padding: '10px 12px', borderRadius: 10, fontSize: 12.2, marginBottom: 12, lineHeight: 1.55 }}>
+                    <strong>3 tallaabo oo fudud:</strong>
+                    <br />1. Ku rakib <code>CAFAAS-SMS-Gateway.apk</code> taleefan Android ah oo SIM leh (Android 13+: haddii SMS la xannibo, tag <em>App info → ⋮ → Allow restricted settings</em>).
+                    <br />2. Ku dheji <strong>Server URL</strong> + <strong>Gateway Key</strong>, dooro <strong>SIM 1 / SIM 2</strong>, ogolow <em>SMS permission</em>, ka dibna taabo <strong>Bilow 24/7</strong>.
+                    <br />3. Xagga hoose ku dir <strong>Tijaabi SMS</strong> — waxaad arki doontaa inuu isla ilbiriqsigaas SIM-kaaga ka baxo!
+                  </div>
+                </>
+              ) : null}
+
+              {smsCfgForm.mode === 'textbee' ? (
+                <div className="form-row">
+                  <div className="field">
+                    <label>TextBee Device ID</label>
+                    <input
+                      value={smsCfgForm.textbeeDeviceId}
+                      onChange={(e) => setSmsCfgForm({ ...smsCfgForm, textbeeDeviceId: e.target.value })}
+                      placeholder="Device ID ka textbee.dev"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{smsCfgForm.hasTextbeeApiKey ? 'TextBee API Key (Waa kaydsan yahay ✓)' : 'TextBee API Key'}</label>
+                    <input
+                      type="password"
+                      value={smsCfgForm.textbeeApiKey}
+                      onChange={(e) => setSmsCfgForm({ ...smsCfgForm, textbeeApiKey: e.target.value })}
+                      placeholder="tb_..."
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {smsCfgForm.mode === 'live' ? (
+                <div className="form-row">
+                  <div className="field">
+                    <label>HTTP SMS Gateway URL</label>
+                    <input
+                      value={smsCfgForm.gatewayUrl}
+                      onChange={(e) => setSmsCfgForm({ ...smsCfgForm, gatewayUrl: e.target.value })}
+                      placeholder="https://api.provider.com/sms/send"
+                    />
+                  </div>
+                  <div className="field">
+                    <label>{smsCfgForm.hasApiKey ? 'Bearer API Key (Waa kaydsan yahay ✓)' : 'Bearer API Key'}</label>
+                    <input
+                      type="password"
+                      value={smsCfgForm.apiKey}
+                      onChange={(e) => setSmsCfgForm({ ...smsCfgForm, apiKey: e.target.value })}
+                      placeholder="API Key..."
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={smsCfgSaving}
+                  onClick={async () => {
+                    setSmsCfgSaving(true);
+                    try {
+                      const r = await apiFetch<{ newGatewayKey?: string; config: typeof smsMeta }>(
+                        '/api/admin/sms/config',
+                        {
+                          method: 'PUT',
+                          body: JSON.stringify({
+                            mode: smsCfgForm.mode,
+                            senderId: smsCfgForm.senderId,
+                            simSlot: Number(smsCfgForm.simSlot) || 0,
+                            delaySeconds: Number(smsCfgForm.delaySeconds) || 3,
+                            maxPerMinute: Number(smsCfgForm.maxPerMinute) || 15,
+                            gatewayUrl: smsCfgForm.gatewayUrl,
+                            apiKey: smsCfgForm.apiKey,
+                            textbeeDeviceId: smsCfgForm.textbeeDeviceId,
+                            textbeeApiKey: smsCfgForm.textbeeApiKey,
+                          }),
+                        },
+                      );
+                      if (r.newGatewayKey) setNewGatewayKeyBanner(r.newGatewayKey);
+                      setSmsMeta(r.config);
+                      notify('Dejimaha SMS-ka server-ka si guul ah ayaa loo kaydiyay!');
+                      await loadSmsConfig();
+                      await refreshSmsLogs();
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Khalad', true);
+                    } finally {
+                      setSmsCfgSaving(false);
+                    }
+                  }}
+                >
+                  {smsCfgSaving ? 'Kaydinayaa...' : 'Kaydi Dejimaha SMS-ka'}
+                </button>
+                <button type="button" className="btn btn-outline btn-sm" onClick={() => { loadSmsConfig(); refreshSmsLogs(); }}>
+                  ↻ Cusbooneysii
+                </button>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  setSmsTesting(true);
+                  try {
+                    const r = await apiFetch<{ ok: boolean; message: string }>('/api/admin/sms/test', {
+                      method: 'POST',
+                      body: JSON.stringify({ toPhone: smsTestPhone }),
+                    });
+                    notify(r.message, !r.ok);
+                    refreshSmsLogs();
+                  } catch (err) {
+                    notify(err instanceof Error ? err.message : 'Khalad', true);
+                  } finally {
+                    setSmsTesting(false);
+                  }
+                }}
+                style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}
+              >
+                <input
+                  required
+                  value={smsTestPhone}
+                  onChange={(e) => setSmsTestPhone(e.target.value)}
+                  placeholder="+252619232487"
+                  style={{ maxWidth: 260, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1' }}
+                />
+                <button className="btn btn-primary btn-sm" type="submit" disabled={smsTesting}>
+                  {smsTesting ? 'Dirayaa...' : 'Tijaabi SMS'}
+                </button>
+              </form>
+            </div>
+
             <form className="panel" onSubmit={sendAdminSms}>
               <div className="panel-head"><h3>Dir SMS Gacanta ah (Manual SMS)</h3></div>
               <div className="form-row">
-                <div className="field"><label>Lambarka Taleefanka</label><input required value={manualSms.toPhone} onChange={(e) => setManualSms({ ...manualSms, toPhone: e.target.value })} placeholder="+252615..." /></div>
-                <div className="field"><label>Fariinta SMS-ka</label><input required value={manualSms.message} onChange={(e) => setManualSms({ ...manualSms, message: e.target.value })} placeholder="Fariin muhiim ah oo ka socota CAFAAS..." /></div>
+                <div className="field">
+                  <label>Lambarka Taleefanka</label>
+                  <input required value={manualSms.toPhone} onChange={(e) => setManualSms({ ...manualSms, toPhone: e.target.value })} placeholder="+252615..." />
+                </div>
+                <div className="field">
+                  <label>SIM Slot</label>
+                  <select value={manualSms.simSlot} onChange={(e) => setManualSms({ ...manualSms, simSlot: e.target.value })}>
+                    <option value="0">Default</option>
+                    <option value="1">SIM 1</option>
+                    <option value="2">SIM 2</option>
+                  </select>
+                </div>
+              </div>
+              <div className="field">
+                <label>Fariinta SMS-ka</label>
+                <input required value={manualSms.message} onChange={(e) => setManualSms({ ...manualSms, message: e.target.value })} placeholder="Fariin muhiim ah oo ka socota CAFAAS..." />
               </div>
               <button className="btn btn-primary" type="submit">Dir SMS</button>
             </form>
+
             <div className="panel">
               <div className="table-wrap">
                 <table>
-                  <thead><tr><th>Lambarka</th><th>Template</th><th>Fariinta</th><th>Mode</th><th>Xaalad</th><th>Waqtiga</th></tr></thead>
+                  <thead>
+                    <tr>
+                      <th>Lambarka</th>
+                      <th>Template</th>
+                      <th>Fariinta</th>
+                      <th>Mode / SIM</th>
+                      <th>Xaalad</th>
+                      <th>Waqtiga</th>
+                      <th>Ficil</th>
+                    </tr>
+                  </thead>
                   <tbody>
-                    {smsLogs.map((s) => (
+                    {smsLogs.length === 0 ? (
+                      <tr><td colSpan={7} style={{ textAlign: 'center', color: '#64748b', padding: 24 }}>Wali ma jiraan fariimo SMS ah.</td></tr>
+                    ) : smsLogs.map((s) => (
                       <tr key={String(s.id)}>
                         <td><strong>{String(s.to_phone)}</strong></td>
                         <td><span className="badge badge-gray">{String(s.template)}</span></td>
-                        <td style={{ maxWidth: 460 }}>{String(s.message)}</td>
-                        <td>{String(s.provider_mode)}</td>
+                        <td style={{ maxWidth: 420, whiteSpace: 'pre-wrap' }}>
+                          {String(s.message)}
+                          {s.error_message ? (
+                            <div style={{ marginTop: 4, color: '#b91c1c', fontSize: 11.5 }}>{String(s.error_message)}</div>
+                          ) : null}
+                        </td>
+                        <td>
+                          {String(s.provider_mode)}
+                          {Number(s.sim_slot ?? 0) > 0 ? <div style={{ fontSize: 11, color: '#64748b' }}>SIM {String(s.sim_slot)}</div> : null}
+                        </td>
                         <td>{statusBadge(String(s.status))}</td>
-                        <td>{fmtDate(s.created_at)}</td>
+                        <td style={{ fontSize: 12 }}>{fmtDate(s.sent_at ?? s.created_at)}</td>
+                        <td>
+                          {String(s.status) === 'PENDING' ? (
+                            <div className="actions-row">
+                              <button
+                                className="btn btn-outline btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/sms/outbox/${s.id}/mark-sent`, { method: 'POST' });
+                                  notify('SMS-ka waa loo calaamadeeyay LA DIRAY.');
+                                  refreshSmsLogs();
+                                }}
+                              >
+                                La Diray ✓
+                              </button>
+                              <button
+                                className="btn btn-danger btn-sm"
+                                onClick={async () => {
+                                  await apiFetch(`/api/admin/sms/outbox/${s.id}/cancel`, { method: 'POST' });
+                                  notify('SMS-kii waa la joojiyay.');
+                                  refreshSmsLogs();
+                                }}
+                              >
+                                Jooji
+                              </button>
+                            </div>
+                          ) : String(s.status) === 'FAILED' ? (
+                            <button
+                              className="btn btn-primary btn-sm"
+                              onClick={async () => {
+                                await apiFetch(`/api/admin/sms/outbox/${s.id}/retry`, { method: 'POST' });
+                                notify('SMS-ka dib ayaa loogu diray taleefanka SIM-ka!');
+                                refreshSmsLogs();
+                              }}
+                            >
+                              Dib u dir
+                            </button>
+                          ) : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

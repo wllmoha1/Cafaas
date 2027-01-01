@@ -23,6 +23,7 @@ import { ticketsRouter } from './routes/tickets.js';
 import { paymentsRouter } from './routes/payments.js';
 import { driverRouter } from './routes/driver.js';
 import { adminRouter } from './routes/admin.js';
+import { smsGatewayRouter } from './routes/smsGateway.js';
 
 export function createApp() {
   const app = express();
@@ -64,6 +65,7 @@ export function createApp() {
   app.use('/api/tickets', ticketsRouter);
   app.use('/api/payments', paymentsRouter);
   app.use('/api/driver', driverRouter);
+  app.use('/api/sms-gateway', smsGatewayRouter);
   app.use('/api/admin', adminRouter);
 
   // Serve built Admin Web Control Panel at /admin

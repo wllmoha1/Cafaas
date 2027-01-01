@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CAFAAS SMS</string>
+    <string name="notif_channel_name">CAFAAS SIM SMS Gateway</string>
+    <string name="notif_channel_desc">Wuxuu wadaa adeegga SMS-yada otomaatigga ah ee CAFAAS 24/7.</string>
+</resources>

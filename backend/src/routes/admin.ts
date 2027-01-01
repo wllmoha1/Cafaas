@@ -9,7 +9,15 @@ import {
   listAllSettings,
   updateSetting,
 } from '../services/settings.js';
-import { sendSms } from '../services/sms.js';
+import {
+  getSmsAdminConfig,
+  getSmsGatewayStatus,
+  saveSmsAdminConfig,
+  scrubSmsMessageIfOtp,
+  sendSms,
+  type SmsMode,
+} from '../services/sms.js';
+import { emitOtpQueued } from '../services/otpEvents.js';
 import { executeRebook } from '../services/rebooking.js';
 import { runReminderSweep } from '../services/scheduler.js';
 import { confirmTicketPayment } from '../services/payment.js';
@@ -111,6 +119,7 @@ adminRouter.get('/bootstrap', (req, res) => {
           count('SELECT COALESCE(SUM(penalty_applied_usd), 0) AS v FROM tickets'),
         ),
         totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
+        pendingSms: count("SELECT COUNT(*) AS v FROM sms_logs WHERE status = 'PENDING'"),
         pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
         pendingEmailOtp: count("SELECT COUNT(*) AS v FROM email_outbox WHERE status = 'PENDING'"),
         openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
@@ -181,7 +190,13 @@ adminRouter.get('/bootstrap', (req, res) => {
          ORDER BY p.created_at DESC LIMIT 200`,
       )
       .all(),
-    smsLogs: db.prepare('SELECT * FROM sms_logs ORDER BY created_at DESC LIMIT 200').all(),
+    smsLogs: db
+      .prepare(
+        `SELECT * FROM sms_logs
+         ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+      )
+      .all(),
+    smsMeta: getSmsGatewayStatus(),
     whatsappOutbox: (() => {
       expireOldWhatsappOtps();
       return db
@@ -243,6 +258,7 @@ adminRouter.get('/overview', (_req, res) => {
         count('SELECT COALESCE(SUM(penalty_applied_usd), 0) AS v FROM tickets'),
       ),
       totalSmsSent: count('SELECT COUNT(*) AS v FROM sms_logs'),
+      pendingSms: count("SELECT COUNT(*) AS v FROM sms_logs WHERE status = 'PENDING'"),
       pendingWhatsappOtp: count("SELECT COUNT(*) AS v FROM whatsapp_outbox WHERE status = 'PENDING'"),
       pendingEmailOtp: count("SELECT COUNT(*) AS v FROM email_outbox WHERE status = 'PENDING'"),
       openContactMessages: count("SELECT COUNT(*) AS v FROM driver_contact_messages WHERE status = 'open'"),
@@ -955,7 +971,72 @@ adminRouter.post('/payments/:id/approve', async (req, res) => {
 adminRouter.get('/sms-logs', (_req, res) => {
   const db = getDb();
   res.json({
-    logs: db.prepare('SELECT * FROM sms_logs ORDER BY created_at DESC LIMIT 200').all(),
+    logs: db
+      .prepare(
+        `SELECT * FROM sms_logs
+         ORDER BY CASE status WHEN 'PENDING' THEN 0 ELSE 1 END, created_at DESC LIMIT 200`,
+      )
+      .all(),
+    ...getSmsGatewayStatus(),
+  });
+});
+
+adminRouter.get('/sms/config', (_req, res) => {
+  res.json(getSmsAdminConfig());
+});
+
+adminRouter.put('/sms/config', (req, res) => {
+  const b = req.body ?? {};
+  const allowed = new Set(['sandbox', 'sim_gateway', 'textbee', 'live']);
+  const mode = b.mode && allowed.has(String(b.mode)) ? (String(b.mode) as SmsMode) : undefined;
+  const saved = saveSmsAdminConfig(
+    {
+      mode,
+      senderId: b.senderId !== undefined ? String(b.senderId) : undefined,
+      simSlot: b.simSlot !== undefined ? Number(b.simSlot) : undefined,
+      delaySeconds: b.delaySeconds !== undefined ? Number(b.delaySeconds) : undefined,
+      maxPerMinute: b.maxPerMinute !== undefined ? Number(b.maxPerMinute) : undefined,
+      gatewayUrl: b.gatewayUrl !== undefined ? String(b.gatewayUrl) : undefined,
+      apiKey: b.apiKey !== undefined ? String(b.apiKey) : undefined,
+      textbeeDeviceId: b.textbeeDeviceId !== undefined ? String(b.textbeeDeviceId) : undefined,
+      textbeeApiKey: b.textbeeApiKey !== undefined ? String(b.textbeeApiKey) : undefined,
+      regenerateGatewayKey: b.regenerateGatewayKey === true,
+    },
+    req.authUser!.sub,
+  );
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'SMS_CONFIG_UPDATED',
+    entityType: 'private_settings',
+    details: { mode: saved.config.mode, simSlot: saved.config.simSlot, regenerated: Boolean(saved.newGatewayKey) },
+  });
+  res.json({ ok: true, ...saved });
+});
+
+adminRouter.post('/sms/test', async (req, res) => {
+  const toPhone = String(req.body?.toPhone ?? '').trim();
+  if (toPhone.replace(/\D/g, '').length < 7) {
+    res.status(400).json({ error: 'Fadlan geli lambar taleefan oo sax ah.' });
+    return;
+  }
+  const appName = getSettingString('app_name', 'CAFAAS');
+  const log = await sendSms({
+    toPhone,
+    template: 'ADMIN_TEST',
+    message: `${appName}: Tijaabo toos ah oo SIM Card SMS Gateway ah (${getSmsGatewayStatus().mode}). Haddii aad fariintan heshay, SMS-yadu si otomaatig ah ayay u baxayaan!`,
+  });
+  res.json({
+    ok: log.status === 'SENT' || log.status === 'PENDING',
+    status: log.status,
+    mode: log.provider_mode,
+    log,
+    message:
+      log.status === 'SENT'
+        ? `SMS-ka tijaabada ah si guul ah ayaa loogu diray ${log.to_phone}!`
+        : log.status === 'PENDING'
+          ? `SMS-ku wuxuu ku jiraa liiska sugaya — taleefanka SIM-ka (CAFAAS SMS Gateway) ayaa hadda si otomaatig ah u diraya!`
+          : `Dirista SMS-ku way fashilantay: ${log.error_message ?? 'error'}`,
   });
 });
 
@@ -966,12 +1047,72 @@ adminRouter.post('/sms/send', async (req, res) => {
     res.status(400).json({ error: 'Fadlan geli lambarka iyo fariinta SMS-ka.' });
     return;
   }
+  const simSlot = req.body?.simSlot !== undefined ? Number(req.body.simSlot) : undefined;
   const log = await sendSms({
     toPhone,
     message,
     template: 'ADMIN_MANUAL',
+    simSlot,
   });
-  res.status(201).json({ log });
+  res.status(201).json({
+    log,
+    message:
+      log.status === 'SENT'
+        ? `SMS-ka si guul ah ayaa loo diray ${log.to_phone}!`
+        : log.status === 'PENDING'
+          ? `SMS-ka waxaa loo gudbiyay taleefanka SIM-ka — ilbiriqsiyo gudahood ayuu u baxayaa!`
+          : `Dirista SMS-ku way fashilantay: ${log.error_message ?? 'error'}`,
+  });
+});
+
+adminRouter.post('/sms/outbox/:id/mark-sent', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, template, message FROM sms_logs WHERE id = ?')
+    .get(String(req.params.id)) as { id: string; template: string; message: string } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'SMS-ka lama helin.' });
+    return;
+  }
+  const now = new Date().toISOString();
+  db.prepare("UPDATE sms_logs SET status = 'SENT', message = ?, sent_at = ?, error_message = NULL WHERE id = ?").run(
+    scrubSmsMessageIfOtp(row.template, row.message),
+    now,
+    row.id,
+  );
+  res.json({ ok: true });
+});
+
+adminRouter.post('/sms/outbox/:id/cancel', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, template, message FROM sms_logs WHERE id = ?')
+    .get(String(req.params.id)) as { id: string; template: string; message: string } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'SMS-ka lama helin.' });
+    return;
+  }
+  db.prepare("UPDATE sms_logs SET status = 'CANCELLED', message = ? WHERE id = ?").run(
+    scrubSmsMessageIfOtp(row.template, row.message),
+    row.id,
+  );
+  res.json({ ok: true });
+});
+
+adminRouter.post('/sms/outbox/:id/retry', (req, res) => {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id, template FROM sms_logs WHERE id = ?')
+    .get(String(req.params.id)) as { id: string; template: string } | undefined;
+  if (!row) {
+    res.status(404).json({ error: 'SMS-ka lama helin.' });
+    return;
+  }
+  db.prepare(
+    "UPDATE sms_logs SET status = 'PENDING', provider_mode = 'sim_gateway', error_message = NULL WHERE id = ?",
+  ).run(row.id);
+  emitOtpQueued({ channel: 'sms', id: row.id, purpose: row.template, createdAt: new Date().toISOString() });
+  res.json({ ok: true });
 });
 
 adminRouter.post('/sms/run-reminders', async (_req, res) => {

@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 export interface OtpQueuedEvent {
-  channel: 'whatsapp' | 'email';
+  channel: 'whatsapp' | 'email' | 'sms';
   id: string;
   purpose: string;
   createdAt: string;

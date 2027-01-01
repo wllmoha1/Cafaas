@@ -1,0 +1,143 @@
+package so.cafaas.smsgateway
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+class SmsGatewayPrefs(context: Context) {
+    private val prefs = context.getSharedPreferences("cafaas_sms_gw", Context.MODE_PRIVATE)
+
+    var serverUrl: String
+        get() = (prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL).trimEnd('/')
+        set(value) = prefs.edit().putString("server_url", value.trim().trimEnd('/')).apply()
+
+    var gatewayKey: String
+        get() = prefs.getString("gateway_key", "") ?: ""
+        set(value) = prefs.edit().putString("gateway_key", value.trim()).apply()
+
+    /** 0 = Default SIM, 1 = SIM 1, 2 = SIM 2 */
+    var defaultSimSlot: Int
+        get() = prefs.getInt("default_sim_slot", 0)
+        set(value) = prefs.edit().putInt("default_sim_slot", if (value in 0..2) value else 0).apply()
+
+    var enabled: Boolean
+        get() = prefs.getBoolean("enabled", false)
+        set(value) = prefs.edit().putBoolean("enabled", value).apply()
+
+    var sentCount: Int
+        get() = prefs.getInt("sent_count", 0)
+        set(value) = prefs.edit().putInt("sent_count", value).apply()
+
+    var failedCount: Int
+        get() = prefs.getInt("failed_count", 0)
+        set(value) = prefs.edit().putInt("failed_count", value).apply()
+
+    @Synchronized
+    fun isProcessed(id: String): Boolean {
+        val arr = readJsonArray("processed_ids")
+        for (i in 0 until arr.length()) {
+            if (arr.optString(i) == id) return true
+        }
+        return false
+    }
+
+    @Synchronized
+    fun markProcessed(id: String) {
+        if (isProcessed(id)) return
+        val arr = readJsonArray("processed_ids")
+        arr.put(id)
+        val trimmed = JSONArray()
+        val start = maxOf(0, arr.length() - 250)
+        for (i in start until arr.length()) {
+            trimmed.put(arr.getString(i))
+        }
+        prefs.edit().putString("processed_ids", trimmed.toString()).apply()
+    }
+
+    @Synchronized
+    fun enqueuePendingAck(id: String, ok: Boolean, externalId: String?, errorMessage: String?, simSlot: Int) {
+        val arr = readJsonArray("pending_acks")
+        val filtered = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) filtered.put(o)
+        }
+        val item = JSONObject().apply {
+            put("id", id)
+            put("ok", ok)
+            if (externalId != null) put("externalId", externalId)
+            if (errorMessage != null) put("errorMessage", errorMessage)
+            put("simSlot", simSlot)
+        }
+        filtered.put(item)
+        prefs.edit().putString("pending_acks", filtered.toString()).apply()
+    }
+
+    @Synchronized
+    fun getPendingAcks(): List<JSONObject> {
+        val arr = readJsonArray("pending_acks")
+        val out = ArrayList<JSONObject>(arr.length())
+        for (i in 0 until arr.length()) {
+            arr.optJSONObject(i)?.let { out.add(it) }
+        }
+        return out
+    }
+
+    @Synchronized
+    fun removePendingAck(id: String) {
+        val arr = readJsonArray("pending_acks")
+        val filtered = JSONArray()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            if (o.optString("id") != id) filtered.put(o)
+        }
+        prefs.edit().putString("pending_acks", filtered.toString()).apply()
+    }
+
+    @Synchronized
+    fun addLog(message: String) {
+        val stamp = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
+        val safe = "[$stamp] ${SmsSender.scrubOtp(message)}"
+        val arr = readJsonArray("logs")
+        arr.put(safe)
+        val trimmed = JSONArray()
+        val start = maxOf(0, arr.length() - 35)
+        for (i in start until arr.length()) {
+            trimmed.put(arr.getString(i))
+        }
+        prefs.edit().putString("logs", trimmed.toString()).apply()
+    }
+
+    @Synchronized
+    fun getLogsText(): String {
+        val arr = readJsonArray("logs")
+        if (arr.length() == 0) return "Wali wax dhaqdhaqaaq ah ma jiraan."
+        val sb = StringBuilder()
+        for (i in arr.length() - 1 downTo 0) {
+            if (sb.isNotEmpty()) sb.append('\n')
+            sb.append(arr.optString(i))
+        }
+        return sb.toString()
+    }
+
+    @Synchronized
+    fun clearLogs() {
+        prefs.edit().putString("logs", "[]").apply()
+    }
+
+    private fun readJsonArray(key: String): JSONArray {
+        val raw = prefs.getString(key, "[]") ?: "[]"
+        return try {
+            JSONArray(raw)
+        } catch (_: Throwable) {
+            JSONArray()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_SERVER_URL = "https://cafaas-api-production.up.railway.app"
+    }
+}
