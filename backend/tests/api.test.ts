@@ -862,5 +862,12 @@ describe('CAFAAS API End-to-End', () => {
       headers: { Authorization: `Bearer ${adminToken}` },
       body: JSON.stringify({ mode: 'admin_queue' }),
     });
+
+    // Verify email webhookConfigured flag is exposed cleanly in outbox metadata
+    const emMetaRes = await api('/api/admin/email/outbox', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(emMetaRes.status, 200);
+    assert.equal(emMetaRes.data.webhookConfigured, false);
   });
 });

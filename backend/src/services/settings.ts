@@ -296,7 +296,7 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     category: 'email',
     label_so: 'Habka Dirista Email-ka',
     description_so:
-      'admin_queue = ku kaydi Email Outbox si Desktop Sender (Gmail SMTP local) ama Admin u diro; smtp = server SMTP toos ah; resend = Resend API (3,000/bil bilaash); brevo = Brevo API (300/maalin bilaash).',
+      'webhook = Gmail-kaaga toos u isticmaal (Google Apps Script HTTPS, 0 akoon cusub, 100/maalin bilaash); brevo = Brevo API (300/maalin bilaash); resend = Resend API (3,000/bil bilaash); smtp = SMTP (Pro / Desktop); admin_queue = Desktop Sender PC.',
   },
   {
     key: 'email_from',

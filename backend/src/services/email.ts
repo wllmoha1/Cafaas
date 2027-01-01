@@ -6,7 +6,7 @@ import { getSettingString } from './settings.js';
 import { scrubOtpFromText } from './whatsapp.js';
 import { emitOtpQueued } from './otpEvents.js';
 
-export type EmailMode = 'admin_queue' | 'resend' | 'brevo' | 'smtp';
+export type EmailMode = 'admin_queue' | 'webhook' | 'resend' | 'brevo' | 'smtp';
 
 export interface EmailOutboxRow {
   id: string;
@@ -56,7 +56,7 @@ function parseFromHeader(fromHeader: string): { name: string; email: string } {
 
 export function getActiveEmailMode(): EmailMode {
   const raw = getSettingString('email_mode', config.email.defaultMode);
-  if (raw === 'resend' || raw === 'brevo' || raw === 'smtp') {
+  if (raw === 'webhook' || raw === 'resend' || raw === 'brevo' || raw === 'smtp') {
     return raw;
   }
   return 'admin_queue';
@@ -76,6 +76,7 @@ export function getEmailGatewayStatus() {
   return {
     mode: getActiveEmailMode(),
     fromEmail: getEmailFromAddress(),
+    webhookConfigured: Boolean(config.email.webhookUrl),
     resendConfigured: Boolean(config.email.resendApiKey),
     brevoConfigured: Boolean(config.email.brevoApiKey),
     smtpConfigured: Boolean(config.email.smtpHost && config.email.smtpUser && config.email.smtpPass),
@@ -141,6 +142,53 @@ async function dispatchViaEmailGateway(params: {
   htmlBody: string;
 }): Promise<DispatchResult> {
   try {
+    // 0) Google Apps Script / HTTPS Webhook (uses your own Gmail directly, port 443, 0 new accounts!)
+    if (params.mode === 'webhook' && config.email.webhookUrl) {
+      const sender = parseFromHeader(params.fromEmail);
+      const res = await fetch(config.email.webhookUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        redirect: 'follow',
+        body: JSON.stringify({
+          secret: config.email.webhookSecret,
+          to: params.toEmail,
+          subject: params.subject,
+          text: params.textBody,
+          html: params.htmlBody,
+          fromName: sender.name || 'CAFAAS',
+        }),
+      });
+      const rawText = await res.text();
+      let parsed: { ok?: boolean; error?: string; id?: string } = {};
+      try {
+        parsed = JSON.parse(rawText) as { ok?: boolean; error?: string; id?: string };
+      } catch {
+        // Apps Script HTML error page (e.g. bad permissions)
+        if (!res.ok || rawText.includes('<html') || rawText.includes('<!DOCTYPE')) {
+          return {
+            handled: true,
+            status: 'FAILED',
+            externalId: null,
+            errorMessage: `Webhook error HTTP ${res.status} (hubi deploy: Execute as Me, Access: Anyone).`,
+          };
+        }
+      }
+      if (res.ok && parsed.ok !== false) {
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: parsed.id ?? `GMAIL-SCRIPT-${Date.now()}`,
+          errorMessage: null,
+        };
+      }
+      return {
+        handled: true,
+        status: 'FAILED',
+        externalId: null,
+        errorMessage: parsed.error ?? `Webhook HTTP ${res.status}`,
+      };
+    }
+
     // 1) Resend REST API (free tier: 3,000 emails/month)
     if (params.mode === 'resend' && config.email.resendApiKey) {
       const res = await fetch('https://api.resend.com/emails', {

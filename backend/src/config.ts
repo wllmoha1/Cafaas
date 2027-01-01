@@ -64,10 +64,13 @@ export const config = {
   email: {
     defaultMode: (process.env.EMAIL_MODE ?? 'admin_queue') as
       | 'admin_queue'
+      | 'webhook'
       | 'resend'
       | 'brevo'
       | 'smtp',
     from: process.env.EMAIL_FROM ?? 'CAFAAS <noreply@cafaas.so>',
+    webhookUrl: process.env.EMAIL_WEBHOOK_URL ?? '',
+    webhookSecret: process.env.EMAIL_WEBHOOK_SECRET ?? '',
     resendApiKey: process.env.RESEND_API_KEY ?? '',
     brevoApiKey: process.env.BREVO_API_KEY ?? '',
     smtpHost: process.env.SMTP_HOST ?? '',

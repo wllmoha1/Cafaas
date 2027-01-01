@@ -123,12 +123,14 @@ export default function App() {
   const [emailMeta, setEmailMeta] = useState<{
     mode: string;
     fromEmail: string;
+    webhookConfigured?: boolean;
     resendConfigured: boolean;
     brevoConfigured: boolean;
     smtpConfigured: boolean;
   }>({
     mode: 'admin_queue',
     fromEmail: 'CAFAAS <noreply@cafaas.so>',
+    webhookConfigured: false,
     resendConfigured: false,
     brevoConfigured: false,
     smtpConfigured: false,
@@ -216,6 +218,7 @@ export default function App() {
         emailMeta?: {
           mode: string;
           fromEmail: string;
+          webhookConfigured?: boolean;
           resendConfigured: boolean;
           brevoConfigured: boolean;
           smtpConfigured: boolean;
@@ -867,10 +870,11 @@ export default function App() {
                           value={settingDraft[s.key] ?? 'admin_queue'}
                           onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
                         >
+                          <option value="webhook">webhook (Gmail Apps Script — 0 akoon cusub, 24/7!)</option>
                           <option value="admin_queue">admin_queue (Desktop Sender Gmail/SMTP local)</option>
-                          <option value="smtp">smtp (Server SMTP toos ah — 24/7)</option>
-                          <option value="resend">resend (Resend API — 3,000/bil bilaash)</option>
                           <option value="brevo">brevo (Brevo API — 300/maalin bilaash)</option>
+                          <option value="resend">resend (Resend API — 3,000/bil bilaash)</option>
+                          <option value="smtp">smtp (Server SMTP toos ah — Pro / VPS)</option>
                         </select>
                       ) : s.key === 'payment_flow_mode' ? (
                         <select
@@ -1633,6 +1637,9 @@ export default function App() {
               </div>
               <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
                 <span className="badge badge-blue">Mode: {emailMeta.mode}</span>
+                <span className={`badge ${emailMeta.webhookConfigured ? 'badge-green' : 'badge-gray'}`}>
+                  Gmail Apps Script (HTTPS): {emailMeta.webhookConfigured ? 'Diyaar' : 'Ma xirna'}
+                </span>
                 <span className={`badge ${emailMeta.smtpConfigured ? 'badge-green' : 'badge-gray'}`}>
                   Server SMTP: {emailMeta.smtpConfigured ? 'Diyaar' : 'Ma xirna'}
                 </span>
@@ -1644,9 +1651,9 @@ export default function App() {
                 </span>
               </div>
               <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
-                <strong>24/7 Cloud Email (PC-gu wuu dami karaa!):</strong> Railway Free/Trial/Hobby wuu xiraa ports-ka SMTP (<code>465/587</code>), sidaas darteed isticmaal <strong>HTTPS API (port 443)</strong>: ku dar <code>BREVO_API_KEY</code> (<strong>300 email/maalin bilaash</strong> — Gmail-kaaga <code>faasmarket2026@gmail.com</code> wuu ku shaqeynayaa!) ama <code>RESEND_API_KEY</code> (3,000/bil bilaash) gudaha <strong>Railway Variables</strong>, oo ka dhig <code>EMAIL_MODE=brevo</code> ama <code>resend</code>.
+                <strong>0 Akoon Cusub — Gmail-kaaga Toos (24/7, PC la&apos;aan!):</strong> Isticmaal <code>script.google.com</code> (HTTPS port 443 — Railway ma xiro, <strong>100 email/maalin bilaash</strong>). Ku dar <code>EMAIL_WEBHOOK_URL</code>, <code>EMAIL_WEBHOOK_SECRET</code>, iyo <code>EMAIL_MODE=webhook</code> gudaha Railway Variables.
                 <br />
-                <strong>Desktop Sender (admin_queue):</strong> Haddii aad rabto Gmail SMTP local ah (<code>smtp.gmail.com:465</code>), PC-gaagu waa inuu shidan yahay.
+                <strong>Ikhtiyaar kale:</strong> <code>BREVO_API_KEY</code> (300/maalin bilaash) ama <code>RESEND_API_KEY</code> (3,000/bil bilaash) — ports-ka SMTP (<code>465/587</code>) way xiran yihiin Railway Free/Trial.
               </p>
               <form
                 onSubmit={async (e) => {
