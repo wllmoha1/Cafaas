@@ -730,6 +730,7 @@ describe('CAFAAS API End-to-End', () => {
     assert.ok(pending);
     assert.ok(pending.text_body.includes(code));
     assert.ok(pending.html_body.includes(code));
+    assert.ok(pending.html_body.includes('/brand/cafaas_icon.jpg'));
 
     // Mark sent -> scrubs OTP from both text_body and html_body
     const mark = await api(`/api/admin/email/outbox/${pending.id}/mark-sent`, {

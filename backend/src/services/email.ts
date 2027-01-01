@@ -484,6 +484,46 @@ async function dispatchViaEmailGateway(params: {
   return { handled: false, status: 'PENDING', externalId: null, errorMessage: null };
 }
 
+function getEmailLogoUrl(): string {
+  const configured = getSettingString('email_logo_url', '').trim();
+  if (configured) return configured;
+  return `${config.publicBaseUrl}/brand/cafaas_icon.jpg`;
+}
+
+function buildBrandedEmailShell(params: {
+  appName: string;
+  subtitle: string;
+  bodyHtml: string;
+  logoUrl: string;
+}): string {
+  return `<!DOCTYPE html>
+<html lang="so">
+<body style="margin:0;padding:24px;background:#f4f7f5;font-family:Arial,Helvetica,sans-serif;color:#102a1d;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #d9e6df;">
+    <div style="background:#0B6B43;color:#ffffff;padding:18px 24px;">
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;">
+        <tr>
+          <td style="vertical-align:middle;padding-right:12px;">
+            <img src="${escapeHtml(params.logoUrl)}" alt="${escapeHtml(params.appName)}" width="44" height="44" style="display:block;width:44px;height:44px;border-radius:10px;border:2px solid rgba(255,255,255,0.35);object-fit:cover;background:#ffffff;" />
+          </td>
+          <td style="vertical-align:middle;">
+            <div style="font-size:20px;font-weight:800;letter-spacing:0.6px;line-height:1.15;">${escapeHtml(params.appName)}</div>
+            <div style="font-size:12px;opacity:0.9;margin-top:3px;">${escapeHtml(params.subtitle)}</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+    <div style="padding:24px;">
+      ${params.bodyHtml}
+    </div>
+    <div style="padding:12px 24px;background:#f7faf8;font-size:12px;color:#6c8276;border-top:1px solid #e7f0eb;">
+      — Kooxda ${escapeHtml(params.appName)}
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 function buildOtpHtml(params: {
   appName: string;
   greeting: string;
@@ -491,15 +531,7 @@ function buildOtpHtml(params: {
   code: string;
   mins: number;
 }): string {
-  return `<!DOCTYPE html>
-<html lang="so">
-<body style="margin:0;padding:24px;background:#f4f7f5;font-family:Arial,Helvetica,sans-serif;color:#102a1d;">
-  <div style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:14px;overflow:hidden;border:1px solid #d9e6df;">
-    <div style="background:#0B6B43;color:#ffffff;padding:20px 24px;">
-      <div style="font-size:20px;font-weight:700;letter-spacing:0.6px;">${escapeHtml(params.appName)}</div>
-      <div style="font-size:12px;opacity:0.88;margin-top:4px;">Xaqiijinta Amniga Akoonka (OTP)</div>
-    </div>
-    <div style="padding:24px;">
+  const bodyHtml = `
       <p style="margin:0 0 12px;font-size:15px;">${escapeHtml(params.greeting)}</p>
       <p style="margin:0 0 18px;font-size:14px;line-height:1.5;color:#355244;">
         Koodkaaga OTP ee <strong>${escapeHtml(params.purposeText)}</strong> waa:
@@ -509,14 +541,13 @@ function buildOtpHtml(params: {
       </div>
       <p style="margin:18px 0 0;font-size:13px;line-height:1.5;color:#5a7064;">
         Koodkani wuxuu dhacayaa <strong>${params.mins} daqiiqo</strong> gudahood. Ha la wadaagin qof kale.
-      </p>
-    </div>
-    <div style="padding:12px 24px;background:#f7faf8;font-size:12px;color:#6c8276;border-top:1px solid #e7f0eb;">
-      — Kooxda ${escapeHtml(params.appName)}
-    </div>
-  </div>
-</body>
-</html>`;
+      </p>`;
+  return buildBrandedEmailShell({
+    appName: params.appName,
+    subtitle: 'Xaqiijinta Amniga Akoonka (OTP)',
+    bodyHtml,
+    logoUrl: getEmailLogoUrl(),
+  });
 }
 
 export async function sendEmailOtp(params: {
@@ -632,7 +663,12 @@ export async function sendEmailNotice(params: {
   const mode = getActiveEmailMode();
   const appName = getSettingString('app_name', 'CAFAAS');
   const nowIso = new Date().toISOString();
-  const htmlBody = `<div style="font-family:Arial,sans-serif;padding:20px;color:#102a1d;max-width:520px;border:1px solid #d9e6df;border-radius:12px;"><h3 style="margin:0 0 10px;color:#0B6B43;">${escapeHtml(appName)}</h3><p style="font-size:14px;line-height:1.5;margin:0;">${escapeHtml(params.textBody).replace(/\n/g, '<br/>')}</p></div>`;
+  const htmlBody = buildBrandedEmailShell({
+    appName,
+    subtitle: 'Ogeysiis Rasmi ah',
+    bodyHtml: `<p style="font-size:14px;line-height:1.6;margin:0;color:#274235;">${escapeHtml(params.textBody).replace(/\n/g, '<br/>')}</p>`,
+    logoUrl: getEmailLogoUrl(),
+  });
 
   const dispatched = await dispatchViaEmailGateway({
     mode,

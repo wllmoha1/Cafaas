@@ -14,6 +14,9 @@ export const config = {
     process.env.DATABASE_PATH ??
     path.resolve(__dirname, '..', 'data', 'cafaas.sqlite'),
   corsOrigin: process.env.CORS_ORIGIN ?? '*',
+  publicBaseUrl: (
+    process.env.PUBLIC_BASE_URL ?? 'https://cafaas-api-production.up.railway.app'
+  ).replace(/\/+$/, ''),
   brandAssetsDir: path.resolve(__dirname, '..', '..', 'assets', 'brand'),
   adminWebDistDir: path.resolve(__dirname, '..', '..', 'admin-web', 'dist'),
 
