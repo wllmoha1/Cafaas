@@ -1,10 +1,197 @@
+import crypto from 'node:crypto';
 import nodemailer from 'nodemailer';
 import { config } from '../config.js';
 import { getDb } from '../db/database.js';
 import { randomId } from '../utils/crypto.js';
-import { getSettingString } from './settings.js';
+import { getSettingString, updateSetting } from './settings.js';
 import { scrubOtpFromText } from './whatsapp.js';
 import { emitOtpQueued } from './otpEvents.js';
+
+function getSecretCipherKey(): Buffer {
+  return crypto.createHash('sha256').update(`${config.jwtSecret}:cafaas-private-v1`).digest();
+}
+
+function encryptSecret(plain: string): string {
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', getSecretCipherKey(), iv);
+  const enc = Buffer.concat([cipher.update(plain, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('hex')}:${tag.toString('hex')}:${enc.toString('hex')}`;
+}
+
+function decryptSecret(encoded: string): string {
+  try {
+    const [ivHex, tagHex, dataHex] = encoded.split(':');
+    if (!ivHex || !tagHex || !dataHex) return '';
+    const decipher = crypto.createDecipheriv(
+      'aes-256-gcm',
+      getSecretCipherKey(),
+      Buffer.from(ivHex, 'hex'),
+    );
+    decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+    const dec = Buffer.concat([
+      decipher.update(Buffer.from(dataHex, 'hex')),
+      decipher.final(),
+    ]);
+    return dec.toString('utf8');
+  } catch {
+    return '';
+  }
+}
+
+function readPrivateSetting(key: string): string {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT value_enc FROM private_settings WHERE key = ?')
+    .get(key) as { value_enc: string } | undefined;
+  if (!row?.value_enc) return '';
+  return decryptSecret(row.value_enc);
+}
+
+function writePrivateSetting(key: string, value: string, actorUserId?: string | null): void {
+  const db = getDb();
+  const now = new Date().toISOString();
+  if (!value) {
+    db.prepare('DELETE FROM private_settings WHERE key = ?').run(key);
+    return;
+  }
+  db.prepare(
+    `INSERT INTO private_settings (key, value_enc, updated_by, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value_enc = excluded.value_enc, updated_by = excluded.updated_by, updated_at = excluded.updated_at`,
+  ).run(key, encryptSecret(value), actorUserId ?? null, now);
+}
+
+export interface EffectiveEmailConfig {
+  mode: EmailMode;
+  fromEmail: string;
+  smtpHost: string;
+  smtpPort: number;
+  smtpSecure: boolean;
+  smtpUser: string;
+  smtpPass: string;
+  webhookUrl: string;
+  webhookSecret: string;
+  brevoApiKey: string;
+  resendApiKey: string;
+}
+
+export function getEffectiveEmailConfig(): EffectiveEmailConfig {
+  const mode = getActiveEmailMode();
+  const smtpHost = readPrivateSetting('email_smtp_host') || config.email.smtpHost || 'smtp.gmail.com';
+  const portRaw = readPrivateSetting('email_smtp_port');
+  const smtpPort = Number(portRaw || config.email.smtpPort || 465) || 465;
+  const secureRaw = readPrivateSetting('email_smtp_secure');
+  const smtpSecure = secureRaw ? secureRaw === 'true' : smtpPort === 465 ? true : config.email.smtpSecure;
+  const smtpUser = readPrivateSetting('email_smtp_user') || config.email.smtpUser || '';
+  const smtpPass = readPrivateSetting('email_smtp_pass') || config.email.smtpPass || '';
+  const webhookUrl = readPrivateSetting('email_webhook_url') || config.email.webhookUrl || '';
+  const webhookSecret = readPrivateSetting('email_webhook_secret') || config.email.webhookSecret || '';
+  const brevoApiKey = readPrivateSetting('email_brevo_api_key') || config.email.brevoApiKey || '';
+  const resendApiKey = readPrivateSetting('email_resend_api_key') || config.email.resendApiKey || '';
+  const rawFrom = getSettingString('email_from', '').trim();
+  const fallbackEmail = smtpUser.trim() || getSettingString('support_email', 'noreply@cafaas.so').trim();
+  const fromEmail = !rawFrom
+    ? (smtpUser ? `CAFAAS <${smtpUser}>` : config.email.from || `CAFAAS <${fallbackEmail}>`)
+    : rawFrom.includes('@')
+      ? rawFrom
+      : `${rawFrom} <${fallbackEmail}>`;
+
+  return {
+    mode,
+    fromEmail,
+    smtpHost,
+    smtpPort,
+    smtpSecure,
+    smtpUser,
+    smtpPass,
+    webhookUrl,
+    webhookSecret,
+    brevoApiKey,
+    resendApiKey,
+  };
+}
+
+export function getEmailAdminConfig() {
+  const eff = getEffectiveEmailConfig();
+  return {
+    mode: eff.mode,
+    fromEmail: eff.fromEmail,
+    smtpHost: eff.smtpHost,
+    smtpPort: eff.smtpPort,
+    smtpSecure: eff.smtpSecure,
+    smtpUser: eff.smtpUser,
+    hasSmtpPass: Boolean(eff.smtpPass),
+    webhookUrl: eff.webhookUrl,
+    hasWebhookSecret: Boolean(eff.webhookSecret),
+    hasBrevoApiKey: Boolean(eff.brevoApiKey),
+    hasResendApiKey: Boolean(eff.resendApiKey),
+  };
+}
+
+export function saveEmailAdminConfig(
+  input: {
+    mode?: EmailMode;
+    fromEmail?: string;
+    smtpHost?: string;
+    smtpPort?: number;
+    smtpSecure?: boolean;
+    smtpUser?: string;
+    smtpPass?: string;
+    clearSmtpPass?: boolean;
+    webhookUrl?: string;
+    webhookSecret?: string;
+    brevoApiKey?: string;
+    resendApiKey?: string;
+  },
+  actorUserId?: string | null,
+) {
+  if (input.mode) {
+    updateSetting('email_mode', input.mode, actorUserId);
+  }
+  if (input.fromEmail !== undefined) {
+    const clean = input.fromEmail.trim();
+    const userEmail = (input.smtpUser ?? readPrivateSetting('email_smtp_user') ?? config.email.smtpUser).trim();
+    const finalFrom = !clean
+      ? (userEmail ? `CAFAAS <${userEmail}>` : config.email.from)
+      : clean.includes('@')
+        ? clean
+        : `${clean} <${userEmail || getSettingString('support_email', 'noreply@cafaas.so')}>`;
+    updateSetting('email_from', finalFrom, actorUserId);
+  }
+  if (input.smtpHost !== undefined) {
+    writePrivateSetting('email_smtp_host', input.smtpHost.trim(), actorUserId);
+  }
+  if (input.smtpPort !== undefined && Number.isFinite(input.smtpPort)) {
+    const port = Math.max(1, Math.min(65535, Number(input.smtpPort)));
+    writePrivateSetting('email_smtp_port', String(port), actorUserId);
+    writePrivateSetting('email_smtp_secure', port === 465 ? 'true' : String(Boolean(input.smtpSecure)), actorUserId);
+  } else if (input.smtpSecure !== undefined) {
+    writePrivateSetting('email_smtp_secure', String(Boolean(input.smtpSecure)), actorUserId);
+  }
+  if (input.smtpUser !== undefined) {
+    writePrivateSetting('email_smtp_user', input.smtpUser.trim(), actorUserId);
+  }
+  if (input.clearSmtpPass === true) {
+    writePrivateSetting('email_smtp_pass', '', actorUserId);
+  } else if (typeof input.smtpPass === 'string' && input.smtpPass.trim().length > 0) {
+    // Strip spaces from pasted 16-char Gmail App Passwords
+    writePrivateSetting('email_smtp_pass', input.smtpPass.replace(/\s+/g, ''), actorUserId);
+  }
+  if (input.webhookUrl !== undefined) {
+    writePrivateSetting('email_webhook_url', input.webhookUrl.trim(), actorUserId);
+  }
+  if (typeof input.webhookSecret === 'string' && input.webhookSecret.trim().length > 0) {
+    writePrivateSetting('email_webhook_secret', input.webhookSecret.trim(), actorUserId);
+  }
+  if (typeof input.brevoApiKey === 'string' && input.brevoApiKey.trim().length > 0) {
+    writePrivateSetting('email_brevo_api_key', input.brevoApiKey.trim(), actorUserId);
+  }
+  if (typeof input.resendApiKey === 'string' && input.resendApiKey.trim().length > 0) {
+    writePrivateSetting('email_resend_api_key', input.resendApiKey.trim(), actorUserId);
+  }
+  return getEmailAdminConfig();
+}
 
 export type EmailMode = 'admin_queue' | 'webhook' | 'resend' | 'brevo' | 'smtp';
 
@@ -63,23 +250,18 @@ export function getActiveEmailMode(): EmailMode {
 }
 
 export function getEmailFromAddress(): string {
-  const configured = getSettingString('email_from', '').trim();
-  const fallbackEmail =
-    config.email.smtpUser.trim() || getSettingString('support_email', 'noreply@cafaas.so').trim();
-  if (!configured) return config.email.from || `CAFAAS <${fallbackEmail}>`;
-  // Avoid nodemailer "Invalid sender" if only a display name like "CAFAAS" is configured
-  if (!configured.includes('@')) return `${configured} <${fallbackEmail}>`;
-  return configured;
+  return getEffectiveEmailConfig().fromEmail;
 }
 
 export function getEmailGatewayStatus() {
+  const eff = getEffectiveEmailConfig();
   return {
-    mode: getActiveEmailMode(),
-    fromEmail: getEmailFromAddress(),
-    webhookConfigured: Boolean(config.email.webhookUrl),
-    resendConfigured: Boolean(config.email.resendApiKey),
-    brevoConfigured: Boolean(config.email.brevoApiKey),
-    smtpConfigured: Boolean(config.email.smtpHost && config.email.smtpUser && config.email.smtpPass),
+    mode: eff.mode,
+    fromEmail: eff.fromEmail,
+    webhookConfigured: Boolean(eff.webhookUrl),
+    resendConfigured: Boolean(eff.resendApiKey),
+    brevoConfigured: Boolean(eff.brevoApiKey),
+    smtpConfigured: Boolean(eff.smtpHost && eff.smtpUser && eff.smtpPass),
   };
 }
 
@@ -141,16 +323,17 @@ async function dispatchViaEmailGateway(params: {
   textBody: string;
   htmlBody: string;
 }): Promise<DispatchResult> {
+  const eff = getEffectiveEmailConfig();
   try {
     // 0) Google Apps Script / HTTPS Webhook (uses your own Gmail directly, port 443, 0 new accounts!)
-    if (params.mode === 'webhook' && config.email.webhookUrl) {
+    if (params.mode === 'webhook' && eff.webhookUrl) {
       const sender = parseFromHeader(params.fromEmail);
-      const res = await fetch(config.email.webhookUrl, {
+      const res = await fetch(eff.webhookUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         redirect: 'follow',
         body: JSON.stringify({
-          secret: config.email.webhookSecret,
+          secret: eff.webhookSecret,
           to: params.toEmail,
           subject: params.subject,
           text: params.textBody,
@@ -190,12 +373,12 @@ async function dispatchViaEmailGateway(params: {
     }
 
     // 1) Resend REST API (free tier: 3,000 emails/month)
-    if (params.mode === 'resend' && config.email.resendApiKey) {
+    if (params.mode === 'resend' && eff.resendApiKey) {
       const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${config.email.resendApiKey}`,
+          Authorization: `Bearer ${eff.resendApiKey}`,
         },
         body: JSON.stringify({
           from: params.fromEmail,
@@ -223,13 +406,13 @@ async function dispatchViaEmailGateway(params: {
     }
 
     // 2) Brevo REST API (free tier: 300 emails/day)
-    if (params.mode === 'brevo' && config.email.brevoApiKey) {
+    if (params.mode === 'brevo' && eff.brevoApiKey) {
       const sender = parseFromHeader(params.fromEmail);
       const res = await fetch('https://api.brevo.com/v3/smtp/email', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'api-key': config.email.brevoApiKey,
+          'api-key': eff.brevoApiKey,
         },
         body: JSON.stringify({
           sender: { name: sender.name, email: sender.email },
@@ -257,14 +440,17 @@ async function dispatchViaEmailGateway(params: {
     }
 
     // 3) Direct SMTP (Gmail App Password, Hostinger, Zoho, etc.)
-    if (params.mode === 'smtp' && config.email.smtpHost && config.email.smtpUser && config.email.smtpPass) {
+    if (params.mode === 'smtp' && eff.smtpHost && eff.smtpUser && eff.smtpPass) {
       const transporter = nodemailer.createTransport({
-        host: config.email.smtpHost,
-        port: config.email.smtpPort,
-        secure: config.email.smtpSecure,
+        host: eff.smtpHost,
+        port: eff.smtpPort,
+        secure: eff.smtpPort === 465 ? true : eff.smtpSecure,
+        connectionTimeout: 10_000,
+        greetingTimeout: 10_000,
+        socketTimeout: 15_000,
         auth: {
-          user: config.email.smtpUser,
-          pass: config.email.smtpPass,
+          user: eff.smtpUser,
+          pass: eff.smtpPass,
         },
       });
       const info = await transporter.sendMail({
@@ -282,11 +468,16 @@ async function dispatchViaEmailGateway(params: {
       };
     }
   } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : 'Email gateway error';
+    const isSmtpBlocked =
+      params.mode === 'smtp' && /timeout|timed out|ECONNREFUSED|ENETUNREACH|ETIMEDOUT/i.test(rawMsg);
     return {
       handled: true,
       status: 'FAILED',
       externalId: null,
-      errorMessage: err instanceof Error ? err.message : 'Email gateway error',
+      errorMessage: isSmtpBlocked
+        ? `Railway Free/Trial wuu xiraa port ${eff.smtpPort} (${rawMsg}). Isla sanduuqan ka dooro "Gmail Apps Script (HTTPS)" ama "Brevo API" (port 443 — wuu shaqeynayaa!), ama u gudub Railway Pro.`
+        : rawMsg,
     };
   }
 

@@ -869,5 +869,37 @@ describe('CAFAAS API End-to-End', () => {
     });
     assert.equal(emMetaRes.status, 200);
     assert.equal(emMetaRes.data.webhookConfigured, false);
+
+    // Verify encrypted in-panel email config save never exposes secret passwords
+    const saveCfg = await api('/api/admin/email/config', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({
+        mode: 'smtp',
+        smtpHost: 'smtp.gmail.com',
+        smtpPort: 465,
+        smtpUser: 'demo@gmail.com',
+        smtpPass: 'abcd efgh ijkl mnop',
+        fromEmail: 'CAFAAS',
+      }),
+    });
+    assert.equal(saveCfg.status, 200);
+    assert.equal(saveCfg.data.config.hasSmtpPass, true);
+    assert.equal(saveCfg.data.config.smtpPass, undefined);
+    assert.equal(saveCfg.data.config.fromEmail, 'CAFAAS <demo@gmail.com>');
+
+    const pubCfg = await api('/api/config');
+    assert.equal(JSON.stringify(pubCfg.data).includes('abcdefghijklmnop'), false);
+    const allSettings = await api('/api/admin/settings', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(JSON.stringify(allSettings.data).includes('abcdefghijklmnop'), false);
+
+    // Restore admin_queue mode
+    await api('/api/admin/email/config', {
+      method: 'PUT',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ mode: 'admin_queue', clearSmtpPass: true }),
+    });
   });
 });

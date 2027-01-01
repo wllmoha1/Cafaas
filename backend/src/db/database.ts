@@ -307,6 +307,13 @@ export function initSchema(db: DatabaseSync): void {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS private_settings (
+      key TEXT PRIMARY KEY,
+      value_enc TEXT NOT NULL,
+      updated_by TEXT REFERENCES users(id),
+      updated_at TEXT NOT NULL
+    );
   `);
 
   // Safe additive column migrations for existing SQLite databases

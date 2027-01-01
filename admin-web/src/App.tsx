@@ -137,6 +137,23 @@ export default function App() {
   });
   const [emailTestAddress, setEmailTestAddress] = useState('');
   const [emailTesting, setEmailTesting] = useState(false);
+  const [emailCfgSaving, setEmailCfgSaving] = useState(false);
+  const [emailCfgForm, setEmailCfgForm] = useState({
+    mode: 'smtp',
+    fromEmail: '',
+    smtpHost: 'smtp.gmail.com',
+    smtpPort: '465',
+    smtpUser: '',
+    smtpPass: '',
+    hasSmtpPass: false,
+    webhookUrl: '',
+    webhookSecret: '',
+    hasWebhookSecret: false,
+    brevoApiKey: '',
+    hasBrevoApiKey: false,
+    resendApiKey: '',
+    hasResendApiKey: false,
+  });
   const [messages, setMessages] = useState<Array<Record<string, unknown>>>([]);
   const [rebookLogs, setRebookLogs] = useState<Array<Record<string, unknown>>>([]);
   const [auditLogs, setAuditLogs] = useState<Array<Record<string, unknown>>>([]);
@@ -292,6 +309,48 @@ export default function App() {
     }, 2500);
     return () => window.clearInterval(id);
   }, [token, tab, loadEmbeddedWa]);
+
+  const loadEmailConfig = useCallback(async () => {
+    if (!token) return;
+    try {
+      const c = await apiFetch<{
+        mode: string;
+        fromEmail: string;
+        smtpHost: string;
+        smtpPort: number;
+        smtpUser: string;
+        hasSmtpPass: boolean;
+        webhookUrl: string;
+        hasWebhookSecret: boolean;
+        hasBrevoApiKey: boolean;
+        hasResendApiKey: boolean;
+      }>('/api/admin/email/config');
+      setEmailCfgForm((prev) => ({
+        ...prev,
+        mode: c.mode || 'admin_queue',
+        fromEmail: c.fromEmail || '',
+        smtpHost: c.smtpHost || 'smtp.gmail.com',
+        smtpPort: String(c.smtpPort || 465),
+        smtpUser: c.smtpUser || '',
+        smtpPass: '',
+        hasSmtpPass: Boolean(c.hasSmtpPass),
+        webhookUrl: c.webhookUrl || '',
+        webhookSecret: '',
+        hasWebhookSecret: Boolean(c.hasWebhookSecret),
+        brevoApiKey: '',
+        hasBrevoApiKey: Boolean(c.hasBrevoApiKey),
+        resendApiKey: '',
+        hasResendApiKey: Boolean(c.hasResendApiKey),
+      }));
+    } catch {
+      // Ignore transient error
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || tab !== 'email') return;
+    loadEmailConfig();
+  }, [token, tab, loadEmailConfig]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -1625,36 +1684,223 @@ export default function App() {
 
         {tab === 'email' && (
           <>
-            <div className="panel" style={{ marginBottom: 18 }}>
+            <div className="panel" style={{ marginBottom: 18, border: '1px solid #bbf7d0', background: 'linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%)' }}>
               <div className="panel-head">
                 <div>
-                  <h3 style={{ margin: 0 }}>Email OTP Dispatcher ({emailMeta.fromEmail})</h3>
-                  <p style={{ margin: '4px 0 0', color: '#64748b', fontSize: 13 }}>
-                    Codsiyada <strong>Forgot Password</strong> &amp; <strong>Login OTP</strong> ee Email-ka waxay ku soo dhacaan halkan si Desktop Sender (Gmail SMTP) ama Server Gateway u diro.
+                  <h3 style={{ margin: 0, color: '#065f46' }}>
+                    3. Email OTP — Ku Xir Toos Server-ka (Sida Desktop Sender!)
+                  </h3>
+                  <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 13 }}>
+                    Furayaasha sirta ah si qarsoodi ah (AES-256) ayay ugu kaydsamaan server-kaaga (<code>/app/data/cafaas.sqlite</code>) — browser-ka dib looguma soo celiyo.
                   </p>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={loadAll}>↻ Cusbooneysii</button>
+                <span className={`badge ${
+                  (emailMeta.mode === 'smtp' && emailMeta.smtpConfigured) ||
+                  (emailMeta.mode === 'webhook' && emailMeta.webhookConfigured) ||
+                  (emailMeta.mode === 'brevo' && emailMeta.brevoConfigured) ||
+                  (emailMeta.mode === 'resend' && emailMeta.resendConfigured)
+                    ? 'badge-green'
+                    : 'badge-amber'
+                }`}>
+                  {emailMeta.mode === 'smtp' && emailMeta.smtpConfigured
+                    ? 'SMTP Diyaar ✓'
+                    : emailMeta.mode === 'webhook' && emailMeta.webhookConfigured
+                      ? 'Apps Script Diyaar ✓'
+                      : emailMeta.mode === 'brevo' && emailMeta.brevoConfigured
+                        ? 'Brevo Diyaar ✓'
+                        : emailMeta.mode === 'resend' && emailMeta.resendConfigured
+                          ? 'Resend Diyaar ✓'
+                          : `Mode: ${emailMeta.mode}`}
+                </span>
               </div>
-              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
-                <span className="badge badge-blue">Mode: {emailMeta.mode}</span>
-                <span className={`badge ${emailMeta.webhookConfigured ? 'badge-green' : 'badge-gray'}`}>
-                  Gmail Apps Script (HTTPS): {emailMeta.webhookConfigured ? 'Diyaar' : 'Ma xirna'}
-                </span>
-                <span className={`badge ${emailMeta.smtpConfigured ? 'badge-green' : 'badge-gray'}`}>
-                  Server SMTP: {emailMeta.smtpConfigured ? 'Diyaar' : 'Ma xirna'}
-                </span>
-                <span className={`badge ${emailMeta.resendConfigured ? 'badge-green' : 'badge-gray'}`}>
-                  Resend API (3,000/bil): {emailMeta.resendConfigured ? 'Diyaar' : 'Ma xirna'}
-                </span>
-                <span className={`badge ${emailMeta.brevoConfigured ? 'badge-green' : 'badge-gray'}`}>
-                  Brevo API (300/maalin): {emailMeta.brevoConfigured ? 'Diyaar' : 'Ma xirna'}
-                </span>
+
+              <div className="field" style={{ maxWidth: 460 }}>
+                <label>Habka Dirista Email-ka</label>
+                <select
+                  value={emailCfgForm.mode}
+                  onChange={(e) => setEmailCfgForm({ ...emailCfgForm, mode: e.target.value })}
+                >
+                  <option value="smtp">Gmail / SMTP Toos ah (sida Desktop Sender — smtp.gmail.com:465)</option>
+                  <option value="webhook">Gmail Apps Script HTTPS (0 akoon cusub — Railway Free/Trial!)</option>
+                  <option value="brevo">Brevo API Key (300 email/maalin bilaash — HTTPS)</option>
+                  <option value="resend">Resend API Key (3,000 email/bil bilaash — HTTPS)</option>
+                  <option value="admin_queue">Desktop Sender / Manual Queue (PC shidan)</option>
+                </select>
               </div>
-              <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
-                <strong>0 Akoon Cusub — Gmail-kaaga Toos (24/7, PC la&apos;aan!):</strong> Isticmaal <code>script.google.com</code> (HTTPS port 443 — Railway ma xiro, <strong>100 email/maalin bilaash</strong>). Ku dar <code>EMAIL_WEBHOOK_URL</code>, <code>EMAIL_WEBHOOK_SECRET</code>, iyo <code>EMAIL_MODE=webhook</code> gudaha Railway Variables.
-                <br />
-                <strong>Ikhtiyaar kale:</strong> <code>BREVO_API_KEY</code> (300/maalin bilaash) ama <code>RESEND_API_KEY</code> (3,000/bil bilaash) — ports-ka SMTP (<code>465/587</code>) way xiran yihiin Railway Free/Trial.
-              </p>
+
+              {emailCfgForm.mode === 'smtp' ? (
+                <>
+                  <div className="form-row">
+                    <div className="field">
+                      <label>SMTP Host</label>
+                      <input
+                        value={emailCfgForm.smtpHost}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, smtpHost: e.target.value })}
+                        placeholder="smtp.gmail.com"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>Port (465 SSL / 587 TLS)</label>
+                      <input
+                        type="number"
+                        value={emailCfgForm.smtpPort}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, smtpPort: e.target.value })}
+                        placeholder="465"
+                      />
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Email-ka Diraha (Gmail)</label>
+                      <input
+                        type="email"
+                        value={emailCfgForm.smtpUser}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, smtpUser: e.target.value })}
+                        placeholder="faasmarket2026@gmail.com"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>{emailCfgForm.hasSmtpPass ? 'Gmail App Password (Waa kaydsan yahay ✓)' : 'Gmail App Password (16 xaraf)'}</label>
+                      <input
+                        type="password"
+                        value={emailCfgForm.smtpPass}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, smtpPass: e.target.value })}
+                        placeholder="16 xaraf (App Password)"
+                      />
+                    </div>
+                  </div>
+                  <div className="field" style={{ maxWidth: 460 }}>
+                    <label>Magaca Diraha (From, ikhtiyaari)</label>
+                    <input
+                      value={emailCfgForm.fromEmail}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, fromEmail: e.target.value })}
+                      placeholder="CAFAAS <faasmarket2026@gmail.com>"
+                    />
+                  </div>
+                  <div style={{ background: '#fef3c7', color: '#92400e', padding: '10px 12px', borderRadius: 10, fontSize: 12.2, marginBottom: 12, lineHeight: 1.5 }}>
+                    <strong>Ogsoonoow (Railway Free/Trial):</strong> Railway wuxuu xiraa ports-ka SMTP (<code>465 / 587</code>) ilaa laga gaaro Pro. Haddii tijaabadu timeout ku soo celiso, kor ka dooro <strong>&quot;Gmail Apps Script HTTPS&quot;</strong> (isla <code>faasmarket2026@gmail.com</code>, 0 akoon cusub, port 443!) ama <strong>Brevo API Key</strong>.
+                  </div>
+                </>
+              ) : null}
+
+              {emailCfgForm.mode === 'webhook' ? (
+                <>
+                  <div className="form-row">
+                    <div className="field">
+                      <label>Google Apps Script Web App URL</label>
+                      <input
+                        value={emailCfgForm.webhookUrl}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, webhookUrl: e.target.value })}
+                        placeholder="https://script.google.com/macros/s/.../exec"
+                      />
+                    </div>
+                    <div className="field">
+                      <label>{emailCfgForm.hasWebhookSecret ? 'Secret Token (Waa kaydsan yahay ✓)' : 'Secret Token'}</label>
+                      <input
+                        type="password"
+                        value={emailCfgForm.webhookSecret}
+                        onChange={(e) => setEmailCfgForm({ ...emailCfgForm, webhookSecret: e.target.value })}
+                        placeholder="Erayga sirta ah ee script-ka"
+                      />
+                    </div>
+                  </div>
+                  <div className="field" style={{ maxWidth: 460 }}>
+                    <label>Magaca Diraha (From)</label>
+                    <input
+                      value={emailCfgForm.fromEmail}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, fromEmail: e.target.value })}
+                      placeholder="CAFAAS <faasmarket2026@gmail.com>"
+                    />
+                  </div>
+                  <div style={{ background: '#dcfce7', color: '#166534', padding: '10px 12px', borderRadius: 10, fontSize: 12.2, marginBottom: 12, lineHeight: 1.5 }}>
+                    <strong>0 akoon cusub, 24/7 PC la&apos;aan:</strong> Tag <code>script.google.com</code> (adigoo ku jira Gmail-kaaga) → ku dheji <code>docs/gmail-apps-script.js</code> → Deploy Web App (<em>Execute as: Me</em>, <em>Who has access: Anyone</em>) → ku dheji URL-ka sare (<strong>100 email/maalin bilaash</strong>, port 443!).
+                  </div>
+                </>
+              ) : null}
+
+              {emailCfgForm.mode === 'brevo' ? (
+                <div className="form-row">
+                  <div className="field">
+                    <label>{emailCfgForm.hasBrevoApiKey ? 'Brevo API Key (Waa kaydsan yahay ✓)' : 'Brevo API Key'}</label>
+                    <input
+                      type="password"
+                      value={emailCfgForm.brevoApiKey}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, brevoApiKey: e.target.value })}
+                      placeholder="xkeysib-..."
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Magaca Diraha (From — Gmail la xaqiijiyay)</label>
+                    <input
+                      value={emailCfgForm.fromEmail}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, fromEmail: e.target.value })}
+                      placeholder="CAFAAS <faasmarket2026@gmail.com>"
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              {emailCfgForm.mode === 'resend' ? (
+                <div className="form-row">
+                  <div className="field">
+                    <label>{emailCfgForm.hasResendApiKey ? 'Resend API Key (Waa kaydsan yahay ✓)' : 'Resend API Key'}</label>
+                    <input
+                      type="password"
+                      value={emailCfgForm.resendApiKey}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, resendApiKey: e.target.value })}
+                      placeholder="re_..."
+                    />
+                  </div>
+                  <div className="field">
+                    <label>Magaca Diraha (From)</label>
+                    <input
+                      value={emailCfgForm.fromEmail}
+                      onChange={(e) => setEmailCfgForm({ ...emailCfgForm, fromEmail: e.target.value })}
+                      placeholder="CAFAAS <noreply@yourdomain.com>"
+                    />
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                <button
+                  className="btn btn-primary"
+                  disabled={emailCfgSaving}
+                  onClick={async () => {
+                    setEmailCfgSaving(true);
+                    try {
+                      await apiFetch('/api/admin/email/config', {
+                        method: 'PUT',
+                        body: JSON.stringify({
+                          mode: emailCfgForm.mode,
+                          fromEmail: emailCfgForm.fromEmail,
+                          smtpHost: emailCfgForm.smtpHost,
+                          smtpPort: Number(emailCfgForm.smtpPort) || 465,
+                          smtpUser: emailCfgForm.smtpUser,
+                          smtpPass: emailCfgForm.smtpPass,
+                          webhookUrl: emailCfgForm.webhookUrl,
+                          webhookSecret: emailCfgForm.webhookSecret,
+                          brevoApiKey: emailCfgForm.brevoApiKey,
+                          resendApiKey: emailCfgForm.resendApiKey,
+                        }),
+                      });
+                      notify('Dejimaha Email-ka server-ka si guul ah ayaa loo kaydiyay!');
+                      await loadEmailConfig();
+                      await loadAll();
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Khalad', true);
+                    } finally {
+                      setEmailCfgSaving(false);
+                    }
+                  }}
+                >
+                  {emailCfgSaving ? 'Kaydinayaa...' : 'Kaydi Dejimaha Email-ka'}
+                </button>
+                <button className="btn btn-outline btn-sm" onClick={() => { loadAll(); loadEmailConfig(); }}>
+                  ↻ Cusbooneysii
+                </button>
+              </div>
+
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
@@ -1680,7 +1926,7 @@ export default function App() {
                   value={emailTestAddress}
                   onChange={(e) => setEmailTestAddress(e.target.value)}
                   placeholder="tusaale@gmail.com"
-                  style={{ maxWidth: 260, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1' }}
+                  style={{ maxWidth: 280, padding: '8px 12px', borderRadius: 10, border: '1px solid #cbd5e1' }}
                 />
                 <button className="btn btn-primary btn-sm" type="submit" disabled={emailTesting}>
                   {emailTesting ? 'Dirayaa...' : 'Tijaabi Email OTP'}

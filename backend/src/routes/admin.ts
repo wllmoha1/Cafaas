@@ -32,9 +32,12 @@ import {
 import {
   expireOldEmailOtps,
   getActiveEmailMode,
+  getEmailAdminConfig,
   getEmailFromAddress,
   getEmailGatewayStatus,
+  saveEmailAdminConfig,
   sendEmailNotice,
+  type EmailMode,
 } from '../services/email.js';
 import { onOtpQueued } from '../services/otpEvents.js';
 import { config } from '../config.js';
@@ -1233,7 +1236,42 @@ adminRouter.post('/whatsapp/outbox/:id/cancel', (req, res) => {
   res.json({ ok: true });
 });
 
-// ── Email OTP Outbox (Resend / Brevo / SMTP / Desktop Sender Queue) ──────
+// ── Email OTP Outbox & Encrypted In-Panel Gateway Config ─────────────────
+adminRouter.get('/email/config', (_req, res) => {
+  res.json(getEmailAdminConfig());
+});
+
+adminRouter.put('/email/config', (req, res) => {
+  const b = req.body ?? {};
+  const allowedModes = new Set(['admin_queue', 'webhook', 'resend', 'brevo', 'smtp']);
+  const mode = b.mode && allowedModes.has(String(b.mode)) ? (String(b.mode) as EmailMode) : undefined;
+  const saved = saveEmailAdminConfig(
+    {
+      mode,
+      fromEmail: b.fromEmail !== undefined ? String(b.fromEmail) : undefined,
+      smtpHost: b.smtpHost !== undefined ? String(b.smtpHost) : undefined,
+      smtpPort: b.smtpPort !== undefined ? Number(b.smtpPort) : undefined,
+      smtpSecure: b.smtpSecure !== undefined ? Boolean(b.smtpSecure) : undefined,
+      smtpUser: b.smtpUser !== undefined ? String(b.smtpUser) : undefined,
+      smtpPass: b.smtpPass !== undefined ? String(b.smtpPass) : undefined,
+      clearSmtpPass: b.clearSmtpPass === true,
+      webhookUrl: b.webhookUrl !== undefined ? String(b.webhookUrl) : undefined,
+      webhookSecret: b.webhookSecret !== undefined ? String(b.webhookSecret) : undefined,
+      brevoApiKey: b.brevoApiKey !== undefined ? String(b.brevoApiKey) : undefined,
+      resendApiKey: b.resendApiKey !== undefined ? String(b.resendApiKey) : undefined,
+    },
+    req.authUser!.sub,
+  );
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'EMAIL_CONFIG_UPDATED',
+    entityType: 'private_settings',
+    details: { mode: saved.mode, smtpHost: saved.smtpHost, smtpPort: saved.smtpPort },
+  });
+  res.json({ ok: true, config: saved });
+});
+
 adminRouter.get('/email/outbox', (_req, res) => {
   expireOldEmailOtps();
   const db = getDb();
