@@ -7,6 +7,16 @@ import { getDb } from './db/database.js';
 import { seedDatabase } from './db/seed.js';
 import { getPublicConfig } from './services/settings.js';
 import { startScheduler } from './services/scheduler.js';
+import {
+  drainPendingEmbeddedWhatsapp,
+  getActiveWhatsappMode,
+} from './services/whatsapp.js';
+import {
+  hasEmbeddedWhatsappCreds,
+  setEmbeddedWhatsappOnOpen,
+  startEmbeddedWhatsapp,
+  stopEmbeddedWhatsapp,
+} from './services/whatsappEmbedded.js';
 import { authRouter } from './routes/auth.js';
 import { tripsRouter } from './routes/trips.js';
 import { ticketsRouter } from './routes/tickets.js';
@@ -112,6 +122,26 @@ if (isEntrypoint) {
     console.log(`CAFAAS Backend API running on http://0.0.0.0:${config.port}`);
     console.log(`CAFAAS Admin Web Panel -> http://localhost:${config.port}/admin`);
   });
+
+  // Start 24/7 embedded WhatsApp engine automatically if enabled or previously paired
+  setEmbeddedWhatsappOnOpen(() => {
+    drainPendingEmbeddedWhatsapp().catch(() => {});
+  });
+  if (config.nodeEnv !== 'test') {
+    if (getActiveWhatsappMode() === 'embedded_qr' || hasEmbeddedWhatsappCreds()) {
+      startEmbeddedWhatsapp().catch((err: unknown) => {
+        console.error('[CAFAAS WA-CLOUD] Auto-start failed:', err instanceof Error ? err.message : err);
+      });
+    }
+  }
+  // Periodic safety drain for any queued messages while embedded_qr is connected
+  const embeddedDrainTimer = setInterval(() => {
+    if (getActiveWhatsappMode() === 'embedded_qr') {
+      drainPendingEmbeddedWhatsapp().catch(() => {});
+    }
+  }, 15_000);
+  embeddedDrainTimer.unref?.();
+
   // Keep sockets open slightly longer than reverse proxies (Cloudflare/Render/Fly/Railway)
   server.keepAliveTimeout = 65_000;
   server.headersTimeout = 66_000;
@@ -122,6 +152,8 @@ if (isEntrypoint) {
 
   const shutdown = (signal: string) => {
     console.log(`[CAFAAS] ${signal} received — shutting down cleanly...`);
+    clearInterval(embeddedDrainTimer);
+    stopEmbeddedWhatsapp().catch(() => {});
     server.close(() => {
       try {
         getDb().close();

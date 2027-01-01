@@ -15,6 +15,7 @@ import { runReminderSweep } from '../services/scheduler.js';
 import { confirmTicketPayment } from '../services/payment.js';
 import { fetchExpandedTicket } from './tickets.js';
 import {
+  drainPendingEmbeddedWhatsapp,
   expireOldWhatsappOtps,
   getActiveWhatsappMode,
   getWhatsappGatewayStatus,
@@ -22,6 +23,12 @@ import {
   scrubOtpFromText,
   sendWhatsAppNotice,
 } from '../services/whatsapp.js';
+import {
+  getEmbeddedWhatsappStatus,
+  logoutEmbeddedWhatsapp,
+  sendEmbeddedWhatsappText,
+  startEmbeddedWhatsapp,
+} from '../services/whatsappEmbedded.js';
 import {
   expireOldEmailOtps,
   getActiveEmailMode,
@@ -1026,6 +1033,75 @@ adminRouter.get('/audit-logs', (_req, res) => {
   res.json({
     logs: db.prepare('SELECT * FROM audit_logs ORDER BY created_at DESC LIMIT 200').all(),
   });
+});
+
+// ── Embedded 24/7 Cloud WhatsApp (QR directly inside the server!) ──────────
+adminRouter.get('/whatsapp/embedded/status', (_req, res) => {
+  res.json({
+    mode: getActiveWhatsappMode(),
+    ...getEmbeddedWhatsappStatus(),
+  });
+});
+
+adminRouter.post('/whatsapp/embedded/start', async (_req, res) => {
+  const st = await startEmbeddedWhatsapp();
+  res.json({ ok: true, mode: getActiveWhatsappMode(), ...st });
+});
+
+adminRouter.post('/whatsapp/embedded/logout', async (_req, res) => {
+  const st = await logoutEmbeddedWhatsapp();
+  res.json({ ok: true, mode: getActiveWhatsappMode(), ...st });
+});
+
+adminRouter.post('/whatsapp/embedded/drain', async (_req, res) => {
+  const result = await drainPendingEmbeddedWhatsapp();
+  res.json({ ok: true, ...result });
+});
+
+adminRouter.post('/whatsapp/embedded/set-mode', async (req, res) => {
+  const mode = String(req.body?.mode ?? 'embedded_qr');
+  if (mode !== 'embedded_qr' && mode !== 'admin_queue') {
+    res.status(400).json({ error: 'Mode-ku waa inuu noqdaa embedded_qr ama admin_queue.' });
+    return;
+  }
+  updateSetting('whatsapp_mode', mode, req.authUser!.sub);
+  if (mode === 'embedded_qr') {
+    await startEmbeddedWhatsapp();
+    drainPendingEmbeddedWhatsapp().catch(() => {});
+  }
+  writeAuditLog({
+    actorUserId: req.authUser!.sub,
+    actorRole: 'admin',
+    action: 'WHATSAPP_MODE_SWITCHED',
+    entityType: 'system_settings',
+    entityId: 'whatsapp_mode',
+    details: { mode },
+  });
+  res.json({
+    ok: true,
+    mode,
+    ...getEmbeddedWhatsappStatus(),
+  });
+});
+
+adminRouter.post('/whatsapp/embedded/test', async (req, res) => {
+  const toPhone = String(req.body?.toPhone ?? getWhatsappSenderPhone()).trim();
+  try {
+    const appName = getSettingString('app_name', 'CAFAAS');
+    const sent = await sendEmbeddedWhatsappText(
+      toPhone,
+      `${appName} 24/7 Cloud WhatsApp: Tijaabo toos ah oo server-ka dhexdiisa ah! Hadda xitaa haddii kombiyuutarku dansan yahay, OTP-yadu si otomaatig ah ayay u baxayaan.`,
+    );
+    res.json({
+      ok: true,
+      externalId: sent.externalId,
+      message: `Fariinta tijaabada ah server-ka dhexdiisa ayaa looga diray ${toPhone}!`,
+    });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'Diristu way fashilantay.',
+    });
+  }
 });
 
 // ── WhatsApp OTP Outbox (Admin mobile app & web panel dispatcher from +252619232487) ──

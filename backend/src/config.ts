@@ -38,6 +38,7 @@ export const config = {
   whatsapp: {
     defaultMode: (process.env.WHATSAPP_MODE ?? 'admin_queue') as
       | 'admin_queue'
+      | 'embedded_qr'
       | 'cloud_api'
       | 'ultramsg'
       | 'greenapi'

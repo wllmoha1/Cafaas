@@ -64,8 +64,12 @@ export function getActiveEmailMode(): EmailMode {
 
 export function getEmailFromAddress(): string {
   const configured = getSettingString('email_from', '').trim();
-  const fallback = config.email.from || getSettingString('support_email', 'noreply@cafaas.so');
-  return configured || fallback;
+  const fallbackEmail =
+    config.email.smtpUser.trim() || getSettingString('support_email', 'noreply@cafaas.so').trim();
+  if (!configured) return config.email.from || `CAFAAS <${fallbackEmail}>`;
+  // Avoid nodemailer "Invalid sender" if only a display name like "CAFAAS" is configured
+  if (!configured.includes('@')) return `${configured} <${fallbackEmail}>`;
+  return configured;
 }
 
 export function getEmailGatewayStatus() {

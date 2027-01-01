@@ -832,5 +832,35 @@ describe('CAFAAS API End-to-End', () => {
     const secondChunk = decoder.decode((await reader.read()).value);
     assert.ok(secondChunk.includes('event: otp_queued'));
     abortCtrl.abort();
+
+    // Verify embedded 24/7 Cloud WhatsApp endpoints & mode switching work safely
+    const embStatus = await api('/api/admin/whatsapp/embedded/status', {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    });
+    assert.equal(embStatus.status, 200);
+    assert.equal(embStatus.data.connected, false);
+    assert.equal(embStatus.data.state, 'stopped');
+
+    const switchRes = await api('/api/admin/whatsapp/embedded/set-mode', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ mode: 'embedded_qr' }),
+    });
+    assert.equal(switchRes.status, 200);
+    assert.equal(switchRes.data.mode, 'embedded_qr');
+
+    // When embedded QR is not paired yet, OTP safely stays PENDING instead of failing
+    const embForgot = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', channel: 'whatsapp' }),
+    });
+    assert.equal(embForgot.status, 200);
+    assert.equal(embForgot.data.deliveryMode, 'embedded_qr');
+
+    await api('/api/admin/whatsapp/embedded/set-mode', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${adminToken}` },
+      body: JSON.stringify({ mode: 'admin_queue' }),
+    });
   });
 });

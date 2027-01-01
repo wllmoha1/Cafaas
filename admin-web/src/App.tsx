@@ -93,6 +93,32 @@ export default function App() {
   });
   const [waTestPhone, setWaTestPhone] = useState('+252619232487');
   const [waTesting, setWaTesting] = useState(false);
+  const [embeddedWa, setEmbeddedWa] = useState<{
+    mode: string;
+    state: string;
+    connected: boolean;
+    phone: string | null;
+    qrDataUrl: string | null;
+    hasSavedCreds: boolean;
+    lastError: string | null;
+    sentCount: number;
+    failedCount: number;
+    maxPerMinute: number;
+    logs: Array<{ time: string; level: string; message: string }>;
+  }>({
+    mode: 'admin_queue',
+    state: 'stopped',
+    connected: false,
+    phone: null,
+    qrDataUrl: null,
+    hasSavedCreds: false,
+    lastError: null,
+    sentCount: 0,
+    failedCount: 0,
+    maxPerMinute: 15,
+    logs: [],
+  });
+  const [embeddedBusy, setEmbeddedBusy] = useState(false);
   const [emailOutbox, setEmailOutbox] = useState<Array<Record<string, unknown>>>([]);
   const [emailMeta, setEmailMeta] = useState<{
     mode: string;
@@ -244,6 +270,25 @@ export default function App() {
   useEffect(() => {
     loadAll();
   }, [loadAll]);
+
+  const loadEmbeddedWa = useCallback(async () => {
+    if (!token) return;
+    try {
+      const st = await apiFetch<typeof embeddedWa>('/api/admin/whatsapp/embedded/status');
+      setEmbeddedWa(st);
+    } catch {
+      // Ignore transient poll error
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!token || tab !== 'whatsapp') return;
+    loadEmbeddedWa();
+    const id = window.setInterval(() => {
+      loadEmbeddedWa();
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [token, tab, loadEmbeddedWa]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -809,6 +854,7 @@ export default function App() {
                           value={settingDraft[s.key] ?? 'admin_queue'}
                           onChange={(e) => setSettingDraft({ ...settingDraft, [s.key]: e.target.value })}
                         >
+                          <option value="embedded_qr">embedded_qr (24/7 Server QR — PC wuu dami karaa!)</option>
                           <option value="admin_queue">admin_queue (Desktop Sender PC / 1-tap)</option>
                           <option value="ultramsg">ultramsg (QR-linked zero-tap auto)</option>
                           <option value="greenapi">greenapi (QR-linked zero-tap auto)</option>
@@ -1252,6 +1298,186 @@ export default function App() {
 
         {tab === 'whatsapp' && (
           <>
+            <div className="panel" style={{ marginBottom: 18, border: '1px solid #bbf7d0', background: 'linear-gradient(180deg, #f0fdf4 0%, #ffffff 100%)' }}>
+              <div className="panel-head">
+                <div>
+                  <h3 style={{ margin: 0, color: '#065f46' }}>
+                    24/7 Cloud WhatsApp (Server-ka Dhexdiisa — PC-gu Wuu Dami Karaa!)
+                  </h3>
+                  <p style={{ margin: '4px 0 0', color: '#475569', fontSize: 13 }}>
+                    Shaqadii Desktop Auto-Sender-ka hadda waxay ku dhex jirtaa <strong>Railway Server-ka</strong> ($0/bil, xad la&apos;aan). Scan garee QR-ka hal mar — xitaa haddii kombiyuutarkaagu dansan yahay, OTP-yadu si otomaatig ah ayay u baxayaan!
+                  </p>
+                </div>
+                <span className={`badge ${embeddedWa.connected ? 'badge-green' : embeddedWa.state === 'qr' || embeddedWa.state === 'connecting' ? 'badge-amber' : 'badge-gray'}`}>
+                  {embeddedWa.connected
+                    ? `Diyaar ✓ (${embeddedWa.phone ?? 'Connected'})`
+                    : embeddedWa.state === 'qr'
+                      ? 'Scan QR'
+                      : embeddedWa.state === 'connecting'
+                        ? 'Xirmaya...'
+                        : embeddedWa.state === 'logged_out'
+                          ? 'Logged Out'
+                          : 'Ma shidna'}
+                </span>
+              </div>
+
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+                <span className={`badge ${whatsappMeta.mode === 'embedded_qr' ? 'badge-green' : 'badge-amber'}`}>
+                  Mode hadda: {whatsappMeta.mode}
+                </span>
+                <span className="badge badge-blue">La diray (Server): {embeddedWa.sentCount}</span>
+                <span className="badge badge-gray">Fashilmay: {embeddedWa.failedCount}</span>
+                <span className="badge badge-gray">Xadka amniga: {embeddedWa.maxPerMinute}/daq.</span>
+              </div>
+
+              {embeddedWa.qrDataUrl && !embeddedWa.connected ? (
+                <div style={{ textAlign: 'center', background: '#fff', border: '2px dashed #0b6b43', borderRadius: 14, padding: 16, marginBottom: 14, maxWidth: 320 }}>
+                  <img src={embeddedWa.qrDataUrl} alt="Server WhatsApp QR" style={{ width: 220, height: 220, display: 'block', margin: '0 auto' }} />
+                  <div style={{ fontSize: 12.5, color: '#065f46', marginTop: 8, fontWeight: 600 }}>
+                    WhatsApp → Linked Devices → Link a Device → Scan garee QR-kan
+                  </div>
+                </div>
+              ) : null}
+
+              {embeddedWa.connected ? (
+                <div style={{ background: '#dcfce7', color: '#166534', padding: '10px 14px', borderRadius: 10, fontSize: 13, marginBottom: 12 }}>
+                  <strong>✅ Server-ku wuu ku xiran yahay {embeddedWa.phone}!</strong>{' '}
+                  {whatsappMeta.mode === 'embedded_qr'
+                    ? 'Hadda si 100% 24/7 ah ayay OTP-yada Reset Password & Login uga baxayaan server-ka — xitaa haddii PC-gaagu dansan yahay.'
+                    : 'Taabo "U beddel 24/7 Server Mode" si server-ku si toos ah u diro dhammaan OTP-yada.'}
+                </div>
+              ) : null}
+
+              {embeddedWa.lastError ? (
+                <div style={{ background: '#fef3c7', color: '#92400e', padding: '9px 12px', borderRadius: 10, fontSize: 12.5, marginBottom: 12 }}>
+                  {embeddedWa.lastError}
+                </div>
+              ) : null}
+
+              <div className="actions-row" style={{ flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={embeddedBusy}
+                  onClick={async () => {
+                    setEmbeddedBusy(true);
+                    try {
+                      await apiFetch('/api/admin/whatsapp/embedded/start', { method: 'POST' });
+                      notify('24/7 Server WhatsApp waa la daaray — sug QR code ama xiriirka...');
+                      await loadEmbeddedWa();
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Khalad', true);
+                    } finally {
+                      setEmbeddedBusy(false);
+                    }
+                  }}
+                >
+                  {embeddedWa.connected ? 'Hubi Xiriirka' : 'Daar & Soo Saar QR'}
+                </button>
+
+                {whatsappMeta.mode !== 'embedded_qr' ? (
+                  <button
+                    className="btn btn-accent btn-sm"
+                    disabled={embeddedBusy}
+                    onClick={async () => {
+                      setEmbeddedBusy(true);
+                      try {
+                        await apiFetch('/api/admin/whatsapp/embedded/set-mode', {
+                          method: 'POST',
+                          body: JSON.stringify({ mode: 'embedded_qr' }),
+                        });
+                        notify('Mode-ka waxaa loo beddelay 24/7 Server (embedded_qr)!');
+                        await loadAll();
+                        await loadEmbeddedWa();
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Khalad', true);
+                      } finally {
+                        setEmbeddedBusy(false);
+                      }
+                    }}
+                  >
+                    U beddel 24/7 Server Mode
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    disabled={embeddedBusy}
+                    onClick={async () => {
+                      setEmbeddedBusy(true);
+                      try {
+                        await apiFetch('/api/admin/whatsapp/embedded/set-mode', {
+                          method: 'POST',
+                          body: JSON.stringify({ mode: 'admin_queue' }),
+                        });
+                        notify('Waxaa loo celiyay admin_queue (Desktop Sender).');
+                        await loadAll();
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Khalad', true);
+                      } finally {
+                        setEmbeddedBusy(false);
+                      }
+                    }}
+                  >
+                    Ku laabo Desktop (admin_queue)
+                  </button>
+                )}
+
+                {embeddedWa.connected && whatsappMeta.mode === 'embedded_qr' ? (
+                  <button
+                    className="btn btn-outline btn-sm"
+                    disabled={embeddedBusy}
+                    onClick={async () => {
+                      setEmbeddedBusy(true);
+                      try {
+                        const r = await apiFetch<{ sent: number; failed: number }>('/api/admin/whatsapp/embedded/drain', { method: 'POST' });
+                        notify(`La diray: ${r.sent} | Fashilmay: ${r.failed}`);
+                        await loadAll();
+                      } catch (err) {
+                        notify(err instanceof Error ? err.message : 'Khalad', true);
+                      } finally {
+                        setEmbeddedBusy(false);
+                      }
+                    }}
+                  >
+                    Dir Fariimaha Sugaya
+                  </button>
+                ) : null}
+
+                <button
+                  className="btn btn-danger btn-sm"
+                  disabled={embeddedBusy}
+                  onClick={async () => {
+                    if (!window.confirm('Ma hubtaa inaad beddesho lambarka WhatsApp-ka ee server-ka (QR cusub)?')) return;
+                    setEmbeddedBusy(true);
+                    try {
+                      await apiFetch('/api/admin/whatsapp/embedded/logout', { method: 'POST' });
+                      notify('Fadhigii hore waa la tirtiray — QR cusub ayaa soo baxaya.');
+                      await loadEmbeddedWa();
+                    } catch (err) {
+                      notify(err instanceof Error ? err.message : 'Khalad', true);
+                    } finally {
+                      setEmbeddedBusy(false);
+                    }
+                  }}
+                >
+                  Beddel Lambar (QR Cusub)
+                </button>
+              </div>
+
+              {embeddedWa.logs && embeddedWa.logs.length > 0 ? (
+                <div style={{ background: '#0d1f16', color: '#dcf2e5', fontFamily: 'Consolas, monospace', fontSize: 11.5, borderRadius: 10, padding: 10, maxHeight: 130, overflowY: 'auto', marginBottom: 10 }}>
+                  {embeddedWa.logs.map((l, idx) => (
+                    <div key={idx} style={{ padding: '2px 0', color: l.level === 'ok' ? '#86efac' : l.level === 'warn' ? '#fde68a' : l.level === 'error' ? '#fca5a5' : '#dcf2e5' }}>
+                      [{String(l.time).slice(11, 19)}] {l.message}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+
+              <p style={{ fontSize: 12, color: '#475569', margin: 0, lineHeight: 1.5 }}>
+                <strong>Muhiim (Persistence):</strong> Gudaha <strong>Railway</strong>, ku dar <strong>Volume</strong> mount path = <code>/app/data</code> si QR-kaaga &amp; database-kaagu aaney marnaba u tirtirmin markii server-ku dib u bilowdo. Ha u isticmaalin spam (xadka amniga: {embeddedWa.maxPerMinute}/daq.).
+              </p>
+            </div>
+
             <div className="panel" style={{ marginBottom: 18 }}>
               <div className="panel-head">
                 <div>
@@ -1260,10 +1486,13 @@ export default function App() {
                     Codsiyada <strong>Forgot Password</strong> &amp; <strong>Login OTP</strong> waxay si toos ah ugu soo dhacaan halkan iyo app-ka mobilka ee Admin-ka.
                   </p>
                 </div>
-                <button className="btn btn-primary btn-sm" onClick={loadAll}>↻ Cusbooneysii</button>
+                <button className="btn btn-primary btn-sm" onClick={() => { loadAll(); loadEmbeddedWa(); }}>↻ Cusbooneysii</button>
               </div>
               <div className="actions-row" style={{ flexWrap: 'wrap', gap: 10 }}>
                 <span className="badge badge-blue">Mode: {whatsappMeta.mode}</span>
+                <span className={`badge ${embeddedWa.connected ? 'badge-green' : 'badge-gray'}`}>
+                  Server 24/7 QR: {embeddedWa.connected ? 'Diyaar' : 'Ma xirna'}
+                </span>
                 <span className={`badge ${whatsappMeta.ultramsgConfigured ? 'badge-green' : 'badge-gray'}`}>
                   UltraMsg (QR Auto): {whatsappMeta.ultramsgConfigured ? 'Diyaar' : 'Ma xirna'}
                 </span>
@@ -1281,11 +1510,9 @@ export default function App() {
                 </span>
               </div>
               <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
-                <strong>Desktop Sender ($0/bil, xad la&apos;aan — PC):</strong> Haddii aad isticmaasho <code>desktop-whatsapp-sender/Start-CAFAAS-Sender.bat</code>, ka dhig <strong>Settings → whatsapp_mode = admin_queue</strong>. App-ka kombiyuutarku wuxuu si otomaatig ah u soo qaadayaa fariimaha sugaya isagoon lahayn xadka 3-da chat ee Green API Free.
+                <strong>Server 24/7 (ugudegdegsan):</strong> Isticmaal qaybta sare ee <em>embedded_qr</em> — waxaa laga dirayaa Railway xitaa marka PC-gaagu dansan yahay.
                 <br />
-                <strong>Cloud Zero-Tap (24/7):</strong> Ku xir lambarkaaga <code>{whatsappMeta.senderPhone}</code> adeeg sida <strong>UltraMsg</strong>, <strong>Green API</strong>, <strong>Evolution API</strong>, ama <strong>Meta Cloud API</strong> gudaha Render Environment.
-                <br />
-                <strong>Manual Queue:</strong> Taabo <em>Dir WhatsApp</em> → <em>La Diray ✓</em> (koodka OTP isla markiiba waa la qarinayaa).
+                <strong>Desktop Sender (PC):</strong> Haddii aad doorato <code>admin_queue</code>, kombiyuutarkaaga ayaa ka diraya.
               </p>
               <form
                 onSubmit={async (e) => {
@@ -1417,9 +1644,9 @@ export default function App() {
                 </span>
               </div>
               <p style={{ fontSize: 12.5, color: '#475569', margin: '12px 0 12px', lineHeight: 1.55 }}>
-                <strong>Desktop Sender (admin_queue):</strong> Ku dar Gmail-kaaga &amp; <em>App Password</em> gudaha <code>desktop-whatsapp-sender</code> — wuxuu si otomaatig ah u dirayaa WhatsApp &amp; Email OTP isla hal daaqad ($0/bil).
+                <strong>24/7 Cloud Email (PC-gu wuu dami karaa!):</strong> Railway Free/Trial/Hobby wuu xiraa ports-ka SMTP (<code>465/587</code>), sidaas darteed isticmaal <strong>HTTPS API (port 443)</strong>: ku dar <code>BREVO_API_KEY</code> (<strong>300 email/maalin bilaash</strong> — Gmail-kaaga <code>faasmarket2026@gmail.com</code> wuu ku shaqeynayaa!) ama <code>RESEND_API_KEY</code> (3,000/bil bilaash) gudaha <strong>Railway Variables</strong>, oo ka dhig <code>EMAIL_MODE=brevo</code> ama <code>resend</code>.
                 <br />
-                <strong>24/7 Cloud (PC-gu xitaa haddii uu dansan yahay):</strong> Ku dar <code>RESEND_API_KEY</code>, <code>BREVO_API_KEY</code>, ama <code>SMTP_*</code> gudaha Render Environment, kadibna Settings-ka ka dooro mode-kaas.
+                <strong>Desktop Sender (admin_queue):</strong> Haddii aad rabto Gmail SMTP local ah (<code>smtp.gmail.com:465</code>), PC-gaagu waa inuu shidan yahay.
               </p>
               <form
                 onSubmit={async (e) => {

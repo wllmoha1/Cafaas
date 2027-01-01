@@ -279,7 +279,7 @@ export const DEFAULT_SETTINGS: SettingDefinition[] = [
     category: 'whatsapp',
     label_so: 'Habka Dirista WhatsApp',
     description_so:
-      'admin_queue = Desktop Sender (PC, $0/bil, xad la\'aan) ama 1-tap gudaha app-ka Admin; greenapi / ultramsg / evolution = QR-linked gateway; cloud_api = Meta Cloud API; webhook = gateway kale.',
+      'embedded_qr = 24/7 Cloud QR (server-ka dhexdiisa — PC-gu xitaa haddii uu dansan yahay, $0/bil); admin_queue = Desktop Sender (PC) ama 1-tap; greenapi / ultramsg / evolution = QR-linked gateway; cloud_api = Meta Cloud API; webhook = gateway kale.',
   },
   {
     key: 'email_otp_enabled',

@@ -3,9 +3,17 @@ import { getDb } from '../db/database.js';
 import { normalizePhone, randomId } from '../utils/crypto.js';
 import { getSettingString } from './settings.js';
 import { emitOtpQueued } from './otpEvents.js';
+import {
+  canEmbeddedSendNow,
+  getEmbeddedWhatsappStatus,
+  isEmbeddedWhatsappConnected,
+  sendEmbeddedWhatsappText,
+  type EmbeddedSendError,
+} from './whatsappEmbedded.js';
 
 export type WhatsappMode =
   | 'admin_queue'
+  | 'embedded_qr'
   | 'cloud_api'
   | 'ultramsg'
   | 'greenapi'
@@ -44,6 +52,7 @@ export function scrubOtpFromText(text: string): string {
 export function getActiveWhatsappMode(): WhatsappMode {
   const raw = getSettingString('whatsapp_mode', config.whatsapp.defaultMode);
   if (
+    raw === 'embedded_qr' ||
     raw === 'cloud_api' ||
     raw === 'ultramsg' ||
     raw === 'greenapi' ||
@@ -56,9 +65,13 @@ export function getActiveWhatsappMode(): WhatsappMode {
 }
 
 export function getWhatsappGatewayStatus() {
+  const embedded = getEmbeddedWhatsappStatus();
   return {
     mode: getActiveWhatsappMode(),
     senderPhone: getWhatsappSenderPhone(),
+    embeddedConfigured: embedded.connected,
+    embeddedState: embedded.state,
+    embeddedPhone: embedded.phone,
     cloudApiConfigured: Boolean(config.whatsapp.phoneNumberId && config.whatsapp.accessToken),
     ultramsgConfigured: Boolean(config.whatsapp.ultramsgInstanceId && config.whatsapp.ultramsgToken),
     greenApiConfigured: Boolean(config.whatsapp.greenApiInstanceId && config.whatsapp.greenApiToken),
@@ -142,6 +155,39 @@ async function dispatchViaGateway(params: {
   const appName = getSettingString('app_name', 'CAFAAS');
 
   try {
+    // 0) Embedded 24/7 Cloud QR (Baileys running directly inside this server — PC can be OFF!)
+    if (params.mode === 'embedded_qr') {
+      if (!isEmbeddedWhatsappConnected() || !canEmbeddedSendNow()) {
+        // Leave PENDING so it auto-drains immediately once QR connects or rate window resets
+        return { handled: false, status: 'PENDING', externalId: null, errorMessage: null };
+      }
+      try {
+        const sent = await sendEmbeddedWhatsappText(params.toPhone, params.message);
+        return {
+          handled: true,
+          status: 'SENT',
+          externalId: sent.externalId,
+          errorMessage: null,
+        };
+      } catch (err) {
+        const e = err as EmbeddedSendError;
+        if (e.permanent) {
+          return {
+            handled: true,
+            status: 'FAILED',
+            externalId: null,
+            errorMessage: e.message,
+          };
+        }
+        return {
+          handled: false,
+          status: 'PENDING',
+          externalId: null,
+          errorMessage: e.message,
+        };
+      }
+    }
+
     // 1) Official Meta WhatsApp Cloud API
     if (
       params.mode === 'cloud_api' &&
@@ -476,4 +522,60 @@ export async function sendWhatsAppNotice(params: {
     emitOtpQueued({ channel: 'whatsapp', id, purpose: params.purpose, createdAt: nowIso });
   }
   return noticeRow;
+}
+
+let drainRunning = false;
+
+export async function drainPendingEmbeddedWhatsapp(): Promise<{ sent: number; failed: number }> {
+  if (drainRunning || !isEmbeddedWhatsappConnected()) {
+    return { sent: 0, failed: 0 };
+  }
+  if (getActiveWhatsappMode() !== 'embedded_qr') {
+    return { sent: 0, failed: 0 };
+  }
+  drainRunning = true;
+  let sent = 0;
+  let failed = 0;
+  try {
+    expireOldWhatsappOtps();
+    const db = getDb();
+    const pending = db
+      .prepare(
+        `SELECT id, to_phone, message FROM whatsapp_outbox
+         WHERE status = 'PENDING' ORDER BY created_at ASC LIMIT 20`,
+      )
+      .all() as Array<{ id: string; to_phone: string; message: string }>;
+
+    for (let i = 0; i < pending.length; i++) {
+      if (!isEmbeddedWhatsappConnected() || !canEmbeddedSendNow()) break;
+      const item = pending[i];
+      const nowIso = new Date().toISOString();
+      try {
+        const res = await sendEmbeddedWhatsappText(item.to_phone, item.message);
+        db.prepare(
+          `UPDATE whatsapp_outbox
+           SET status = 'SENT', message = ?, wa_link = NULL, external_id = ?,
+               error_message = NULL, dispatched_at = ?, updated_at = ?
+           WHERE id = ?`,
+        ).run(scrubOtpFromText(item.message), res.externalId, nowIso, nowIso, item.id);
+        sent += 1;
+        if (i < pending.length - 1) {
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      } catch (err) {
+        const e = err as EmbeddedSendError;
+        if (e.permanent) {
+          db.prepare(
+            `UPDATE whatsapp_outbox
+             SET status = 'FAILED', error_message = ?, message = ?, wa_link = NULL, updated_at = ?
+             WHERE id = ?`,
+          ).run(e.message.slice(0, 400), scrubOtpFromText(item.message), nowIso, item.id);
+          failed += 1;
+        }
+      }
+    }
+  } finally {
+    drainRunning = false;
+  }
+  return { sent, failed };
 }
