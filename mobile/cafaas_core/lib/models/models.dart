@@ -22,6 +22,9 @@ class PublicAppConfig {
   final bool whatsappOtpEnabled;
   final String whatsappSenderPhone;
   final String whatsappMode;
+  final bool emailOtpEnabled;
+  final bool smsOtpEnabled;
+  final bool registrationOtpRequired;
 
   PublicAppConfig({
     required this.appName,
@@ -47,6 +50,9 @@ class PublicAppConfig {
     this.whatsappOtpEnabled = true,
     this.whatsappSenderPhone = '+252619232487',
     this.whatsappMode = 'admin_queue',
+    this.emailOtpEnabled = true,
+    this.smsOtpEnabled = true,
+    this.registrationOtpRequired = true,
   });
 
   String previewUssdCode(String provider, double amountUsd) {
@@ -99,6 +105,9 @@ class PublicAppConfig {
       whatsappOtpEnabled: j['whatsappOtpEnabled'] != false,
       whatsappSenderPhone: (j['whatsappSenderPhone'] ?? '+252619232487').toString(),
       whatsappMode: (j['whatsappMode'] ?? 'admin_queue').toString(),
+      emailOtpEnabled: j['emailOtpEnabled'] != false,
+      smsOtpEnabled: j['smsOtpEnabled'] != false,
+      registrationOtpRequired: j['registrationOtpRequired'] != false,
     );
   }
 
@@ -130,6 +139,9 @@ class PublicAppConfig {
         'whatsappOtpEnabled': whatsappOtpEnabled,
         'whatsappSenderPhone': whatsappSenderPhone,
         'whatsappMode': whatsappMode,
+        'emailOtpEnabled': emailOtpEnabled,
+        'smsOtpEnabled': smsOtpEnabled,
+        'registrationOtpRequired': registrationOtpRequired,
       };
 }
 

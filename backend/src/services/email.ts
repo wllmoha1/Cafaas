@@ -555,7 +555,7 @@ export async function sendEmailOtp(params: {
   recipientName?: string | null;
   userPhone?: string | null;
   code: string;
-  purpose: 'login' | 'reset_password' | 'driver_register';
+  purpose: 'login' | 'reset_password' | 'register' | 'driver_register';
   expiresMinutes?: number;
 }): Promise<EmailOutboxRow> {
   expireOldEmailOtps();
@@ -578,7 +578,9 @@ export async function sendEmailOtp(params: {
       ? 'codsiga dib-u-dejinta furaha sirta ah (Forgot Password)'
       : params.purpose === 'driver_register'
         ? 'xaqiijinta diiwaangelinta darawalka'
-        : 'soo galitaanka akoonkaaga';
+        : params.purpose === 'register'
+          ? 'xaqiijinta abuurista akoonkaaga cusub'
+          : 'soo galitaanka akoonkaaga';
 
   const subject =
     params.purpose === 'reset_password'

@@ -55,6 +55,7 @@ export interface JwtPayload {
   role: 'passenger' | 'driver' | 'admin';
   phone: string;
   name: string;
+  tokenType?: 'access' | 'password_reset';
   iat: number;
   exp: number;
 }
@@ -81,6 +82,7 @@ export function signJwt(
 ): string {
   const now = Math.floor(Date.now() / 1000);
   const fullPayload: JwtPayload = {
+    tokenType: 'access',
     ...payload,
     iat: now,
     exp: now + expiresInSeconds,

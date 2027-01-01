@@ -18,7 +18,7 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
   }
   const token = header.slice('Bearer '.length).trim();
   const payload = verifyJwt(token);
-  if (!payload) {
+  if (!payload || payload.tokenType === 'password_reset') {
     res.status(401).json({ error: 'Fadhigaagu wuu dhacay. Fadlan mar kale soo gal.' });
     return;
   }
@@ -44,7 +44,7 @@ export function optionalAuth(req: Request, _res: Response, next: NextFunction): 
   const header = req.headers.authorization;
   if (header?.startsWith('Bearer ')) {
     const payload = verifyJwt(header.slice('Bearer '.length).trim());
-    if (payload) {
+    if (payload && payload.tokenType !== 'password_reset') {
       req.authUser = payload;
     }
   }

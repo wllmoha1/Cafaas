@@ -24,6 +24,7 @@ mobile/**/build/
 mobile/**/.dart_tool/
 mobile/**/.flutter-plugins*
 mobile/**/android/.gradle/
+mobile/**/android/.kotlin/
 mobile/**/android/local.properties
 mobile/**/ephemeral/
 

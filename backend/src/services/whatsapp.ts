@@ -383,7 +383,7 @@ export async function sendWhatsAppOtp(params: {
   toPhone: string;
   recipientName?: string | null;
   code: string;
-  purpose: 'login' | 'reset_password' | 'driver_register';
+  purpose: 'login' | 'reset_password' | 'register' | 'driver_register';
   expiresMinutes?: number;
 }): Promise<WhatsappOutboxRow> {
   expireOldWhatsappOtps();
@@ -406,7 +406,9 @@ export async function sendWhatsAppOtp(params: {
       ? 'codsiga dib-u-dejinta furaha sirta ah (Forgot Password)'
       : params.purpose === 'driver_register'
         ? 'xaqiijinta diiwaangelinta darawalka'
-        : 'soo galitaanka akoonkaaga';
+        : params.purpose === 'register'
+          ? 'xaqiijinta abuurista akoonkaaga cusub'
+          : 'soo galitaanka akoonkaaga';
 
   const message =
     `${greeting}\n\n` +

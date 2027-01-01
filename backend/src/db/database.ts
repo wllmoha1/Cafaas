@@ -314,6 +314,24 @@ export function initSchema(db: DatabaseSync): void {
       updated_by TEXT REFERENCES users(id),
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS pending_registrations (
+      id TEXT PRIMARY KEY,
+      role TEXT NOT NULL CHECK (role IN ('passenger', 'driver')),
+      phone TEXT NOT NULL,
+      email TEXT,
+      full_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      payload_json TEXT,
+      channel TEXT NOT NULL CHECK (channel IN ('whatsapp', 'email', 'sms')),
+      code_hash TEXT NOT NULL,
+      expires_at TEXT NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      resend_count INTEGER NOT NULL DEFAULT 0,
+      last_sent_at TEXT NOT NULL,
+      verified_at TEXT,
+      created_at TEXT NOT NULL
+    );
   `);
 
   // Safe additive column migrations for existing SQLite databases
@@ -333,6 +351,15 @@ export function initSchema(db: DatabaseSync): void {
   }
   if (!smsColNames.has('sent_at')) {
     db.exec('ALTER TABLE sms_logs ADD COLUMN sent_at TEXT;');
+  }
+
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{ name: string }>;
+  const userColNames = new Set(userCols.map((c) => c.name));
+  if (!userColNames.has('phone_verified_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN phone_verified_at TEXT;');
+  }
+  if (!userColNames.has('email_verified_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN email_verified_at TEXT;');
   }
 }
 

@@ -236,6 +236,26 @@ export function scrubSmsMessageIfOtp(template: string, message: string): string 
   return message;
 }
 
+export function scrubPendingSmsOtps(toPhone: string, templatePrefix?: string): void {
+  const db = getDb();
+  const norm = normalizePhone(toPhone);
+  const rows = db
+    .prepare(
+      templatePrefix
+        ? "SELECT id, template, message FROM sms_logs WHERE to_phone = ? AND status = 'PENDING' AND template = ?"
+        : "SELECT id, template, message FROM sms_logs WHERE to_phone = ? AND status = 'PENDING' AND (template LIKE '%OTP%' OR template LIKE '%FORGOT_PASSWORD%')",
+    )
+    .all(...(templatePrefix ? [norm, templatePrefix] : [norm])) as Array<{
+      id: string;
+      template: string;
+      message: string;
+    }>;
+  const stmt = db.prepare("UPDATE sms_logs SET status = 'CANCELLED', message = ? WHERE id = ?");
+  for (const r of rows) {
+    stmt.run(scrubSmsMessageIfOtp(r.template, r.message), r.id);
+  }
+}
+
 export async function sendSms(input: SendSmsInput): Promise<SmsRecord> {
   const db = getDb();
   const id = randomId();

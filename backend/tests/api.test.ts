@@ -99,9 +99,27 @@ describe('CAFAAS API End-to-End', () => {
   });
 
   it('supports driver self-registration + contact CAFAAS + Admin approval flow', async () => {
-    const reg = await api('/api/auth/driver-register', {
+    // Unverified direct registration is blocked while require_registration_otp is enabled
+    const blockedDirect = await api('/api/auth/driver-register', {
       method: 'POST',
       body: JSON.stringify({
+        fullName: 'Cali Yuusuf Geelle',
+        phone: '+252618001122',
+        password: 'NewDriver2026!',
+        nationalId: 'SO-99881',
+        licenseNo: 'DL-MOG-9988',
+        city: 'Muqdisho',
+      }),
+    });
+    assert.equal(blockedDirect.status, 403);
+    assert.equal(blockedDirect.data.code, 'OTP_VERIFICATION_REQUIRED');
+
+    // Step 1: Request OTP for driver registration (no user created yet!)
+    const reqOtp = await api('/api/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'driver',
+        channel: 'whatsapp',
         fullName: 'Cali Yuusuf Geelle',
         phone: '+252618001122',
         password: 'NewDriver2026!',
@@ -115,6 +133,23 @@ describe('CAFAAS API End-to-End', () => {
         totalSeats: 14,
         contactMessage: 'Waxaan rabaa inaan ku biiro CAFAAS.',
       }),
+    });
+    assert.equal(reqOtp.status, 200);
+    const regId = String(reqOtp.data.registrationId);
+    const otpCode = String(reqOtp.data.sandboxOtp);
+    assert.equal(otpCode.length, 6);
+
+    // Before OTP verification, login MUST fail (account does not exist yet!)
+    const loginBefore = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252618001122', password: 'NewDriver2026!' }),
+    });
+    assert.equal(loginBefore.status, 401);
+
+    // Step 2: Verify OTP -> creates verified driver + vehicle atomically
+    const reg = await api('/api/auth/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ registrationId: regId, code: otpCode }),
     });
     assert.equal(reg.status, 201);
     assert.equal(reg.data.status, 'pending');
@@ -440,7 +475,8 @@ describe('CAFAAS API End-to-End', () => {
   });
 
   it('persists newly registered passenger credentials, profile updates, and password changes', async () => {
-    const reg = await api('/api/auth/register', {
+    // Unverified legacy /api/auth/register MUST be rejected while OTP verification is mandatory
+    const unverifiedBlocked = await api('/api/auth/register', {
       method: 'POST',
       body: JSON.stringify({
         fullName: 'Mohamed Test User',
@@ -449,7 +485,54 @@ describe('CAFAAS API End-to-End', () => {
         password: 'OldPassword123!',
       }),
     });
+    assert.equal(unverifiedBlocked.status, 403);
+    assert.equal(unverifiedBlocked.data.code, 'OTP_VERIFICATION_REQUIRED');
+
+    // Step 1: request OTP via Email
+    const reqEmail = await api('/api/auth/register/request-otp', {
+      method: 'POST',
+      body: JSON.stringify({
+        role: 'passenger',
+        channel: 'email',
+        fullName: 'Mohamed Test User',
+        phone: '+252689266188',
+        email: 'mohamed.test@cafaas.so',
+        password: 'OldPassword123!',
+      }),
+    });
+    assert.equal(reqEmail.status, 200);
+    assert.equal(reqEmail.data.channel, 'email');
+    const regId = String(reqEmail.data.registrationId);
+
+    // Resend switching channel from email -> sms works cleanly
+    const resendSms = await api('/api/auth/register/resend-otp', {
+      method: 'POST',
+      body: JSON.stringify({ registrationId: regId, channel: 'sms' }),
+    });
+    assert.equal(resendSms.status, 200);
+    assert.equal(resendSms.data.channel, 'sms');
+    const smsOtp = String(resendSms.data.sandboxOtp);
+
+    // Wrong OTP fails and does NOT create account
+    const wrongVerify = await api('/api/auth/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ registrationId: regId, code: '000000' }),
+    });
+    assert.equal(wrongVerify.status, 400);
+
+    const noUserYet = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252689266188', password: 'OldPassword123!' }),
+    });
+    assert.equal(noUserYet.status, 401);
+
+    // Correct OTP verifies & creates account
+    const reg = await api('/api/auth/register/verify', {
+      method: 'POST',
+      body: JSON.stringify({ registrationId: regId, code: smsOtp }),
+    });
     assert.equal(reg.status, 201);
+    assert.equal((reg.data.user as { phoneVerified: boolean }).phoneVerified, true);
     const token = String(reg.data.token);
 
     // Log in again with the saved phone & password
@@ -1077,6 +1160,66 @@ describe('CAFAAS API End-to-End', () => {
     });
     assert.equal(ov.status, 200);
     assert.equal(typeof ov.data.metrics.pendingSms, 'number');
+
+    // Verify strict 3-step Forgot Password via SMS channel (sim_gateway queues PENDING!)
+    const fSms = await api('/api/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', channel: 'sms' }),
+    });
+    assert.equal(fSms.status, 200);
+    assert.equal(fSms.data.channel, 'sms');
+    assert.equal(fSms.data.deliveryMode, 'sim_gateway');
+    const smsResetCode = String(fSms.data.sandboxOtp);
+
+    const pendingSmsCheck = await api('/api/sms-gateway/pending', {
+      headers: { 'X-Gateway-Key': gwKey },
+    });
+    assert.ok(
+      (pendingSmsCheck.data.items as Array<{ template: string; to_phone: string }>).some(
+        (i) => i.template === 'FORGOT_PASSWORD_OTP' && i.to_phone === '+252615123456',
+      ),
+    );
+
+    // Step 2: verify-reset-otp returns short-lived resetToken (NOT usable as login token!)
+    const vr = await api('/api/auth/verify-reset-otp', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', code: smsResetCode }),
+    });
+    assert.equal(vr.status, 200);
+    const resetToken = String(vr.data.resetToken);
+    assert.ok(resetToken.length > 20);
+
+    const abusedAsLogin = await api('/api/auth/me', {
+      headers: { Authorization: `Bearer ${resetToken}` },
+    });
+    assert.equal(abusedAsLogin.status, 401);
+
+    // Step 3: reset-password using resetToken (no code re-entry required!)
+    const rp = await api('/api/auth/reset-password', {
+      method: 'POST',
+      body: JSON.stringify({ resetToken, newPassword: 'ResetViaSms99!' }),
+    });
+    assert.equal(rp.status, 200);
+    const loginAfterSmsReset = await api('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ phone: '+252615123456', password: 'ResetViaSms99!' }),
+    });
+    assert.equal(loginAfterSmsReset.status, 200);
+
+    // Restore demo passenger password
+    await api('/api/auth/change-password', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${loginAfterSmsReset.data.token}` },
+      body: JSON.stringify({
+        currentPassword: 'ResetViaSms99!',
+        newPassword: 'Passenger2026!',
+      }),
+    });
+
+    // Verify public config exposes registrationOtpRequired & smsOtpEnabled
+    const livePubCfg = await api('/api/config');
+    assert.equal(livePubCfg.data.registrationOtpRequired, true);
+    assert.equal(livePubCfg.data.smsOtpEnabled, true);
 
     // Restore sandbox mode
     await api('/api/admin/sms/config', {

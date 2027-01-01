@@ -450,23 +450,91 @@ class CafaasApiClient {
         auth: false,
       );
 
-  Future<String> resetPassword({
-    required String phone,
+  Future<String> verifyResetOtp({
+    required String identifier,
     required String code,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/api/auth/verify-reset-otp',
+      body: {
+        'identifier': identifier,
+        'phone': identifier,
+        'code': code,
+      },
+      auth: false,
+    );
+    final tok = json['resetToken']?.toString();
+    if (tok == null || tok.isEmpty) {
+      throw ApiException('Server-ku ma soo celin xaqiijinta OTP.', 502);
+    }
+    return tok;
+  }
+
+  Future<String> resetPassword({
+    String? resetToken,
+    String? phone,
+    String? code,
     required String newPassword,
   }) async {
     final json = await _request(
       'POST',
       '/api/auth/reset-password',
       body: {
-        'identifier': phone,
-        'phone': phone,
-        'code': code,
+        if (resetToken != null && resetToken.isNotEmpty) 'resetToken': resetToken,
+        if (phone != null && phone.isNotEmpty) 'identifier': phone,
+        if (phone != null && phone.isNotEmpty) 'phone': phone,
+        if (code != null && code.isNotEmpty) 'code': code,
         'newPassword': newPassword,
       },
       auth: false,
     );
     return (json['message'] ?? 'Furahaaga sirta ah si guul ah ayaa loo beddelay!').toString();
+  }
+
+  Future<Map<String, dynamic>> requestRegistrationOtp(Map<String, dynamic> payload) =>
+      _request(
+        'POST',
+        '/api/auth/register/request-otp',
+        body: payload,
+        auth: false,
+      );
+
+  Future<Map<String, dynamic>> resendRegistrationOtp({
+    required String registrationId,
+    String? channel,
+    String? email,
+  }) =>
+      _request(
+        'POST',
+        '/api/auth/register/resend-otp',
+        body: {
+          'registrationId': registrationId,
+          if (channel != null) 'channel': channel,
+          if (email != null && email.trim().isNotEmpty) 'email': email.trim(),
+        },
+        auth: false,
+      );
+
+  Future<Map<String, dynamic>> verifyRegistrationOtp({
+    required String registrationId,
+    required String code,
+  }) async {
+    final json = await _request(
+      'POST',
+      '/api/auth/register/verify',
+      body: {
+        'registrationId': registrationId,
+        'code': code,
+      },
+      auth: false,
+    );
+    final tok = json['token']?.toString();
+    if (tok == null || tok.isEmpty) {
+      throw ApiException('Server-ku ma soo celin token-ka xaqiijinta.', 502);
+    }
+    await setToken(tok);
+    return json;
   }
 
   Future<UserProfile> verifyOtp(String identifier, String code, {String? fullName}) async {
