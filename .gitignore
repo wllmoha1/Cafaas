@@ -33,6 +33,13 @@ desktop-whatsapp-sender/node_modules/
 desktop-whatsapp-sender/auth_info/
 desktop-whatsapp-sender/config.json
 
+# Self-hosted PC runtime, tunnel binary & secrets
+selfhost-pc/cloudflared.exe
+selfhost-pc/.env
+selfhost-pc/logs/
+selfhost-pc/pids.json
+selfhost-pc/current_url.txt
+
 # Android SIM SMS Gateway build outputs
 android-sms-gateway/.gradle/
 android-sms-gateway/build/
