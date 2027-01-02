@@ -18,6 +18,11 @@ $DbPath = Join-Path $BackendDir 'data\cafaas.sqlite'
 New-Item -ItemType Directory -Force -Path $LogsDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Split-Path -Parent $DbPath) | Out-Null
 
+function Write-Utf8NoBom([string]$Path, [string]$Content) {
+  $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+  [System.IO.File]::WriteAllText($Path, $Content, $utf8NoBom)
+}
+
 function New-RandomHex([int]$Bytes = 32) {
   $buf = New-Object byte[] $Bytes
   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
@@ -30,7 +35,7 @@ function New-RandomHex([int]$Bytes = 32) {
 if (-not (Test-Path $EnvFile)) {
   $jwt = New-RandomHex 32
   $wh = New-RandomHex 24
-  @(
+  $envContent = (@(
     "PORT=4000"
     "NODE_ENV=production"
     "JWT_SECRET=$jwt"
@@ -40,7 +45,8 @@ if (-not (Test-Path $EnvFile)) {
     "SMS_SENDER_ID=CAFAAS"
     "CF_TUNNEL_TOKEN="
     "PUBLIC_BASE_URL="
-  ) | Set-Content -Path $EnvFile -Encoding UTF8
+  ) -join "`n") + "`n"
+  Write-Utf8NoBom -Path $EnvFile -Content $envContent
   Write-Host "[OK] Waxaa la abuuray selfhost-pc\.env oo leh sir cusub oo ammaan ah." -ForegroundColor Green
 }
 
@@ -183,26 +189,33 @@ if ($useCloudflare -and (Test-Path $Cloudflared)) {
 
 if ($publicUrl) {
   $cleanUrl = $publicUrl.TrimEnd('/')
-  $cleanUrl | Set-Content -Path $UrlFile -Encoding UTF8
+  Write-Utf8NoBom -Path $UrlFile -Content ($cleanUrl + "`n")
 
-  # Auto-publish live HTTPS URL to public server.json so ALL mobile APKs auto-discover it forever (0 rebuilds!)
+  # Auto-publish live HTTPS URL to public server.json (STRICT UTF-8 WITHOUT BOM!) so ALL mobile APKs auto-discover it forever
   try {
     $ServerJsonPath = Join-Path $Root 'server.json'
     $prevUrl = ''
+    $prevHadBom = $false
     if (Test-Path $ServerJsonPath) {
       try {
-        $prevObj = Get-Content $ServerJsonPath -Raw | ConvertFrom-Json
+        $rawBytes = [System.IO.File]::ReadAllBytes($ServerJsonPath)
+        if ($rawBytes.Length -ge 3 -and $rawBytes[0] -eq 239 -and $rawBytes[1] -eq 187 -and $rawBytes[2] -eq 191) {
+          $prevHadBom = $true
+        }
+        $prevText = [System.Text.Encoding]::UTF8.GetString($rawBytes).TrimStart([char]0xFEFF)
+        $prevObj = $prevText | ConvertFrom-Json
         $prevUrl = [string]$prevObj.apiUrl
       } catch { }
     }
-    if ($prevUrl.TrimEnd('/') -ne $cleanUrl) {
+    if ($prevHadBom -or ($prevUrl.TrimEnd('/') -ne $cleanUrl)) {
       $isoNow = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
       $modeLabel = if ($usedEngine -eq 'cloudflare-named') { 'pc-named' } else { 'pc-selfhost' }
-      @{
+      $jsonBody = (@{
         apiUrl = $cleanUrl
         updatedAt = $isoNow
         mode = $modeLabel
-      } | ConvertTo-Json | Set-Content -Path $ServerJsonPath -Encoding UTF8
+      } | ConvertTo-Json) -replace "`r`n", "`n"
+      Write-Utf8NoBom -Path $ServerJsonPath -Content ($jsonBody + "`n")
 
       Write-Host "[SYNC] Cusbooneysiinayaa server.json ee GitHub si apps-ku u helaan URL-ka cusub..." -ForegroundColor Cyan
       Push-Location $Root
@@ -211,7 +224,10 @@ if ($publicUrl) {
       git commit --only server.json -m "chore: update live CAFAAS server URL" 2>$null | Out-Null
       git push origin main 2>$null | Out-Null
       if ($LASTEXITCODE -eq 0) {
-        Write-Host "[OK] server.json waa la riixay! 3-da app si otomaatig ah ayay ugu xirmayaan URL-ka cusub." -ForegroundColor Green
+        try {
+          Invoke-WebRequest -Uri 'https://purge.jsdelivr.net/gh/wllmoha1/Cafaas@main/server.json' -UseBasicParsing -TimeoutSec 8 | Out-Null
+        } catch { }
+        Write-Host "[OK] server.json waa la riixay (UTF-8 no-BOM + jsDelivr purge)! 3-da app si otomaatig ah ayay ugu xirmayaan URL-ka cusub." -ForegroundColor Green
       } else {
         Write-Host "[DIGNIIN] git push wuu fashilmay (internet-ka hubi). Apps-ku wali waxay sugayaan URL-kii hore ee server.json." -ForegroundColor Yellow
       }
@@ -224,14 +240,15 @@ if ($publicUrl) {
   }
 }
 
-@{
+$pidsJson = (@{
   serverPid = $serverProc.Id
   cloudflaredPid = if ($cfProc) { $cfProc.Id } else { $null }
   tunnelEngine = $usedEngine
   port = [int]$Port
   publicUrl = $publicUrl
   startedAt = (Get-Date).ToString('o')
-} | ConvertTo-Json | Set-Content -Path $PidFile -Encoding UTF8
+} | ConvertTo-Json) -replace "`r`n", "`n"
+Write-Utf8NoBom -Path $PidFile -Content ($pidsJson + "`n")
 
 Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan

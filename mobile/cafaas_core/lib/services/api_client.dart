@@ -107,7 +107,8 @@ class CafaasApiClient {
             .get(ptrUri, headers: {'Accept': 'application/json', 'Cache-Control': 'no-cache'})
             .timeout(const Duration(seconds: 8));
         if (res.statusCode != 200) continue;
-        final parsed = jsonDecode(res.body);
+        final cleanBody = res.body.replaceFirst('\uFEFF', '').trimLeft();
+        final parsed = jsonDecode(cleanBody);
         if (parsed is! Map<String, dynamic>) continue;
         final candidateRaw = (parsed['apiUrl'] ?? '').toString().trim();
         if (!CafaasConfig.isTrustedServerUrl(candidateRaw)) continue;
@@ -118,7 +119,7 @@ class CafaasApiClient {
             .get(Uri.parse('$candidate/api/health'), headers: {'Accept': 'application/json'})
             .timeout(const Duration(seconds: 8));
         if (check.statusCode != 200) continue;
-        final h = jsonDecode(check.body);
+        final h = jsonDecode(check.body.replaceFirst('\uFEFF', '').trimLeft());
         if (h is Map<String, dynamic> && h['status'] == 'ok') {
           if (candidate != baseUrl) {
             await setBaseUrl(candidate);

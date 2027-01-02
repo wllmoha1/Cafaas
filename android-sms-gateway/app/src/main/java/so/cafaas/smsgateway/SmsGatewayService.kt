@@ -259,7 +259,8 @@ class SmsGatewayService : Service() {
                 } finally {
                     conn.disconnect()
                 }
-                val candidate = SmsGatewayPrefs.normalizeServerUrl(JSONObject(body).optString("apiUrl", ""))
+                val cleanBody = body.removePrefix("\uFEFF").trimStart()
+                val candidate = SmsGatewayPrefs.normalizeServerUrl(JSONObject(cleanBody).optString("apiUrl", ""))
                 if (!SmsGatewayPrefs.isTrustedServerUrl(candidate)) continue
 
                 // Confirm candidate actually responds healthy before switching
