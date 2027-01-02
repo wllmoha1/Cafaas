@@ -33,6 +33,8 @@ class CafaasApiClient {
   final List<String> _candidateUrls;
   final http.Client _httpClient = http.Client();
   String? _token;
+  DateTime? _lastDiscoveryAt;
+  Future<String?>? _activeDiscovery;
 
   CafaasApiClient({String? baseUrl, List<String>? fallbackUrls})
       : baseUrl = _normalizeBaseUrl(baseUrl ?? CafaasConfig.defaultBaseUrl),
@@ -68,10 +70,68 @@ class CafaasApiClient {
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     _token = prefs.getString(_tokenKey);
-    // Single-server lock: always point strictly to CAFAAS's official server
-    // and clear any stale URL stored by earlier builds.
-    baseUrl = _normalizeBaseUrl(CafaasConfig.defaultBaseUrl);
-    await prefs.remove(_baseUrlKey);
+    final saved = prefs.getString(_baseUrlKey);
+    if (saved != null &&
+        CafaasConfig.isTrustedServerUrl(saved) &&
+        !saved.contains('cafaas-api-production.up.railway.app') &&
+        !saved.contains('taught-demographic-raleigh-emphasis.trycloudflare.com')) {
+      baseUrl = _normalizeBaseUrl(saved);
+    } else {
+      baseUrl = _normalizeBaseUrl(CafaasConfig.defaultBaseUrl);
+    }
+  }
+
+  /// Fetches the latest live server URL from permanent discoveryUrls (server.json).
+  /// Validates strict HTTPS + trusted host allowlist + GET /api/health == 200.
+  Future<String?> discoverLatestServer({bool force = false}) {
+    if (!force && _lastDiscoveryAt != null) {
+      final elapsed = DateTime.now().difference(_lastDiscoveryAt!);
+      if (elapsed < const Duration(seconds: 25)) return Future<String?>.value(null);
+    }
+    if (_activeDiscovery != null) return _activeDiscovery!;
+
+    final fut = _runDiscovery();
+    _activeDiscovery = fut;
+    fut.whenComplete(() => _activeDiscovery = null);
+    return fut;
+  }
+
+  Future<String?> _runDiscovery() async {
+    _lastDiscoveryAt = DateTime.now();
+    final ts = DateTime.now().millisecondsSinceEpoch;
+    for (final rawPointer in CafaasConfig.discoveryUrls) {
+      try {
+        final sep = rawPointer.contains('?') ? '&' : '?';
+        final ptrUri = Uri.parse('$rawPointer${sep}t=$ts');
+        final res = await _httpClient
+            .get(ptrUri, headers: {'Accept': 'application/json', 'Cache-Control': 'no-cache'})
+            .timeout(const Duration(seconds: 8));
+        if (res.statusCode != 200) continue;
+        final parsed = jsonDecode(res.body);
+        if (parsed is! Map<String, dynamic>) continue;
+        final candidateRaw = (parsed['apiUrl'] ?? '').toString().trim();
+        if (!CafaasConfig.isTrustedServerUrl(candidateRaw)) continue;
+        final candidate = _normalizeBaseUrl(candidateRaw);
+
+        // Verify candidate actually answers as CAFAAS API before saving
+        final check = await _httpClient
+            .get(Uri.parse('$candidate/api/health'), headers: {'Accept': 'application/json'})
+            .timeout(const Duration(seconds: 8));
+        if (check.statusCode != 200) continue;
+        final h = jsonDecode(check.body);
+        if (h is Map<String, dynamic> && h['status'] == 'ok') {
+          if (candidate != baseUrl) {
+            await setBaseUrl(candidate);
+            return candidate;
+          }
+          await setBaseUrl(candidate);
+          return null;
+        }
+      } catch (_) {
+        // Try next discovery pointer silently
+      }
+    }
+    return null;
   }
 
   String? get token => _token;
@@ -229,6 +289,7 @@ class CafaasApiClient {
     bool auth = true,
     String? overrideBaseUrl,
     Duration? timeout,
+    bool allowDiscoveryRetry = true,
   }) async {
     final headers = <String, String>{
       'Accept': 'application/json',
@@ -272,9 +333,25 @@ class CafaasApiClient {
           return decoded;
         } on ApiException catch (e) {
           lastError = e;
-          final retryStatus = _isRetryableStatus(e.statusCode);
-          if (!canRetry || !retryStatus) {
-            // Try next fallback host only if gateway is down (502/503/504)
+          final deadTunnel = e.statusCode == 530 || e.isHtmlChallenge;
+          final retryStatus = _isRetryableStatus(e.statusCode) || deadTunnel;
+          if (!retryStatus) {
+            rethrow;
+          }
+          if (deadTunnel && allowDiscoveryRetry && overrideBaseUrl == null) {
+            final discovered = await discoverLatestServer(force: true);
+            if (discovered != null && discovered != root) {
+              return _request(
+                method,
+                path,
+                body: body,
+                auth: auth,
+                timeout: timeout,
+                allowDiscoveryRetry: false,
+              );
+            }
+          }
+          if (!canRetry) {
             if (retryStatus && root != roots.last) break;
             rethrow;
           }
@@ -327,6 +404,22 @@ class CafaasApiClient {
       }
     }
 
+    // Automatic self-heal: if current server died (e.g. PC tunnel rotated),
+    // fetch latest URL from server.json and retry seamlessly!
+    if (allowDiscoveryRetry && overrideBaseUrl == null) {
+      final discovered = await discoverLatestServer(force: true);
+      if (discovered != null && discovered.isNotEmpty) {
+        return _request(
+          method,
+          path,
+          body: body,
+          auth: auth,
+          timeout: timeout,
+          allowDiscoveryRetry: false,
+        );
+      }
+    }
+
     throw lastError ??
         ApiException(
           'Lama xiriiri karo server-ka ($baseUrl). Hubi Wi-Fi ama Mobile Data-gaaga.',
@@ -335,15 +428,17 @@ class CafaasApiClient {
         );
   }
 
-  /// Lightweight background wake-up ping (helps Render Free wake fast on any network).
+  /// Lightweight background wake-up & auto-discovery refresh on app open.
   Future<void> warmUp() async {
     try {
-      await _httpClient
+      final res = await _httpClient
           .get(Uri.parse('$baseUrl/api/ping'))
-          .timeout(const Duration(seconds: 20));
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) return;
     } catch (_) {
-      // Best-effort only
+      // Fall through to discovery
     }
+    await discoverLatestServer(force: true);
   }
 
   /// Checks GET /api/health to diagnose connectivity or InfinityFree aes.js blocks.

@@ -1,11 +1,33 @@
 class CafaasConfig {
   CafaasConfig._();
 
-  /// Primary live server for CAFAAS (Self-Hosted PC via Cloudflare HTTPS Tunnel).
-  static const String singleServerUrl = 'https://taught-demographic-raleigh-emphasis.trycloudflare.com';
+  /// Initial seed server URL (replaced automatically at runtime via discoveryUrls!).
+  static const String singleServerUrl = 'https://applications-customized-diane-timer.trycloudflare.com';
+
+  /// Permanent public auto-discovery pointers (never change, zero secrets).
+  /// Whenever the PC tunnel restarts, start-cafaas-pc.bat updates server.json
+  /// and all installed APKs switch automatically without rebuilding!
+  static const List<String> discoveryUrls = [
+    'https://raw.githubusercontent.com/wllmoha1/Cafaas/main/server.json',
+    'https://cdn.jsdelivr.net/gh/wllmoha1/Cafaas@main/server.json',
+  ];
 
   /// Strict single-database lock: avoid silently writing/reading across mismatched DBs.
   static const List<String> defaultFallbackUrls = [];
+
+  /// Allows ONLY HTTPS URLs on trusted CAFAAS / tunnel hosts.
+  static bool isTrustedServerUrl(String raw) {
+    final uri = Uri.tryParse(raw.trim());
+    if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return false;
+    final h = uri.host.toLowerCase();
+    return h.endsWith('.trycloudflare.com') ||
+        h.endsWith('.lhr.life') ||
+        h.endsWith('.railway.app') ||
+        h.endsWith('.onrender.com') ||
+        h.endsWith('.fly.dev') ||
+        h == 'cafaas.so' ||
+        h.endsWith('.cafaas.so');
+  }
 
   /// Optional compile-time override for automated tests or custom domain deploys.
   static const String _definedUrl = String.fromEnvironment('API_URL');

@@ -14,7 +14,10 @@ class SmsGatewayPrefs(context: Context) {
         get() {
             val saved = (prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL).trim()
             val cleaned = normalizeServerUrl(saved)
-            return if (cleaned.isBlank() || cleaned.contains("cafaas-api-production.up.railway.app")) {
+            return if (cleaned.isBlank() ||
+                cleaned.contains("cafaas-api-production.up.railway.app") ||
+                cleaned.contains("taught-demographic-raleigh-emphasis.trycloudflare.com")
+            ) {
                 DEFAULT_SERVER_URL
             } else {
                 cleaned
@@ -146,7 +149,12 @@ class SmsGatewayPrefs(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://taught-demographic-raleigh-emphasis.trycloudflare.com"
+        const val DEFAULT_SERVER_URL = "https://applications-customized-diane-timer.trycloudflare.com"
+
+        val DISCOVERY_URLS = listOf(
+            "https://raw.githubusercontent.com/wllmoha1/Cafaas/main/server.json",
+            "https://cdn.jsdelivr.net/gh/wllmoha1/Cafaas@main/server.json",
+        )
 
         fun normalizeServerUrl(raw: String): String {
             var u = raw.trim().trimEnd('/')
@@ -154,6 +162,23 @@ class SmsGatewayPrefs(context: Context) {
                 u = u.substring(0, u.length - "/admin".length).trimEnd('/')
             }
             return u
+        }
+
+        fun isTrustedServerUrl(raw: String): Boolean {
+            val clean = normalizeServerUrl(raw)
+            if (!clean.startsWith("https://")) return false
+            val host = try {
+                java.net.URI(clean).host?.lowercase() ?: return false
+            } catch (_: Throwable) {
+                return false
+            }
+            return host.endsWith(".trycloudflare.com") ||
+                host.endsWith(".lhr.life") ||
+                host.endsWith(".railway.app") ||
+                host.endsWith(".onrender.com") ||
+                host.endsWith(".fly.dev") ||
+                host == "cafaas.so" ||
+                host.endsWith(".cafaas.so")
         }
     }
 }

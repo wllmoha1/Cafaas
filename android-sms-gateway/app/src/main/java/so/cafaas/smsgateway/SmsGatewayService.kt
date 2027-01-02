@@ -35,6 +35,7 @@ class SmsGatewayService : Service() {
     @Volatile private var serverDelaySec = 3
     @Volatile private var serverMaxPerMin = 15
     @Volatile private var serverDefaultSlot = 0
+    @Volatile private var lastDiscoveryMs = 0L
 
     override fun onCreate() {
         super.onCreate()
@@ -186,6 +187,10 @@ class SmsGatewayService : Service() {
                     sleepQuiet(15_000)
                     continue
                 }
+                if (code == 530 || code == 502 || code == 503 || code == 404) {
+                    discoverLatestServerUrl(force = true)
+                    throw IllegalStateException("SSE HTTP $code (raadinaya URL cusub...)")
+                }
                 if (code !in 200..299) {
                     throw IllegalStateException("SSE HTTP $code")
                 }
@@ -217,6 +222,7 @@ class SmsGatewayService : Service() {
                 sseConnected = false
                 if (running.get()) {
                     lastError = t.message ?: "SSE connection error"
+                    discoverLatestServerUrl(force = false)
                     emitStatus()
                     sleepQuiet(backoffMs)
                     backoffMs = minOf(30_000L, backoffMs * 2L)
@@ -233,7 +239,57 @@ class SmsGatewayService : Service() {
         }
     }
 
+    private fun discoverLatestServerUrl(force: Boolean): Boolean {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastDiscoveryMs < 20_000L) return false
+        lastDiscoveryMs = now
+        for (ptr in SmsGatewayPrefs.DISCOVERY_URLS) {
+            try {
+                val url = URL("$ptr?t=$now")
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("Cache-Control", "no-cache")
+                }
+                val body = try {
+                    if (conn.responseCode !in 200..299) continue
+                    conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } finally {
+                    conn.disconnect()
+                }
+                val candidate = SmsGatewayPrefs.normalizeServerUrl(JSONObject(body).optString("apiUrl", ""))
+                if (!SmsGatewayPrefs.isTrustedServerUrl(candidate)) continue
+
+                // Confirm candidate actually responds healthy before switching
+                val hConn = (URL("$candidate/api/health").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 8_000
+                }
+                val ok = try {
+                    hConn.responseCode in 200..299 &&
+                        hConn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.contains("CAFAAS")
+                } finally {
+                    hConn.disconnect()
+                }
+                if (ok && candidate != prefs.serverUrl) {
+                    prefs.serverUrl = candidate
+                    lastError = null
+                    prefs.addLog("URL cusub si otomaatig ah ayaa loo helay ✓ → $candidate")
+                    emitStatus()
+                    return true
+                }
+            } catch (_: Throwable) {
+                // Try next discovery URL
+            }
+        }
+        return false
+    }
+
     private fun runPollLoop() {
+        discoverLatestServerUrl(force = true)
         while (running.get()) {
             try {
                 flushPendingAcks()
@@ -241,6 +297,7 @@ class SmsGatewayService : Service() {
             } catch (t: Throwable) {
                 if (running.get()) {
                     lastError = t.message ?: "Poll error"
+                    discoverLatestServerUrl(force = false)
                     emitStatus()
                 }
             }
@@ -270,6 +327,10 @@ class SmsGatewayService : Service() {
             if (res.code == 401) {
                 lastError = "Gateway Key ma saxna (401)."
                 emitStatus()
+                return
+            }
+            if (res.code == 530 || res.code == 502 || res.code == 503 || res.code == 404) {
+                discoverLatestServerUrl(force = true)
                 return
             }
             if (res.code !in 200..299) return

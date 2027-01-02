@@ -182,7 +182,46 @@ if ($useCloudflare -and (Test-Path $Cloudflared)) {
 }
 
 if ($publicUrl) {
-  $publicUrl.TrimEnd('/') | Set-Content -Path $UrlFile -Encoding UTF8
+  $cleanUrl = $publicUrl.TrimEnd('/')
+  $cleanUrl | Set-Content -Path $UrlFile -Encoding UTF8
+
+  # Auto-publish live HTTPS URL to public server.json so ALL mobile APKs auto-discover it forever (0 rebuilds!)
+  try {
+    $ServerJsonPath = Join-Path $Root 'server.json'
+    $prevUrl = ''
+    if (Test-Path $ServerJsonPath) {
+      try {
+        $prevObj = Get-Content $ServerJsonPath -Raw | ConvertFrom-Json
+        $prevUrl = [string]$prevObj.apiUrl
+      } catch { }
+    }
+    if ($prevUrl.TrimEnd('/') -ne $cleanUrl) {
+      $isoNow = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+      $modeLabel = if ($usedEngine -eq 'cloudflare-named') { 'pc-named' } else { 'pc-selfhost' }
+      @{
+        apiUrl = $cleanUrl
+        updatedAt = $isoNow
+        mode = $modeLabel
+      } | ConvertTo-Json | Set-Content -Path $ServerJsonPath -Encoding UTF8
+
+      Write-Host "[SYNC] Cusbooneysiinayaa server.json ee GitHub si apps-ku u helaan URL-ka cusub..." -ForegroundColor Cyan
+      Push-Location $Root
+      $env:GIT_TERMINAL_PROMPT = '0'
+      git add server.json 2>$null | Out-Null
+      git commit --only server.json -m "chore: update live CAFAAS server URL" 2>$null | Out-Null
+      git push origin main 2>$null | Out-Null
+      if ($LASTEXITCODE -eq 0) {
+        Write-Host "[OK] server.json waa la riixay! 3-da app si otomaatig ah ayay ugu xirmayaan URL-ka cusub." -ForegroundColor Green
+      } else {
+        Write-Host "[DIGNIIN] git push wuu fashilmay (internet-ka hubi). Apps-ku wali waxay sugayaan URL-kii hore ee server.json." -ForegroundColor Yellow
+      }
+      Pop-Location
+    } else {
+      Write-Host "[OK] server.json horey ayuu u lahaa URL-kan." -ForegroundColor Green
+    }
+  } catch {
+    Write-Host "[DIGNIIN] Auto-publish server.json: $_" -ForegroundColor Yellow
+  }
 }
 
 @{

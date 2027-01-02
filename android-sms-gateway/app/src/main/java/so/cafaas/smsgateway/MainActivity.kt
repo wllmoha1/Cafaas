@@ -217,6 +217,12 @@ class MainActivity : Activity() {
         val sse = SmsGatewayService.sseConnected
         val err = SmsGatewayService.lastError
 
+        // Keep URL input synced when Auto-Discovery switches to a fresh tunnel URL
+        val savedUrl = prefs.serverUrl
+        if (!etServerUrl.hasFocus() && etServerUrl.text.toString() != savedUrl) {
+            etServerUrl.setText(savedUrl)
+        }
+
         tvStatusPill.text = when {
             active && sse -> "● Shaqeynaya 24/7 — Xiriir toos ah (SSE)"
             active -> "● Shaqeynaya — Dib ugu xirmaya server-ka..."
