@@ -11,8 +11,16 @@ class SmsGatewayPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("cafaas_sms_gw", Context.MODE_PRIVATE)
 
     var serverUrl: String
-        get() = (prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL).trimEnd('/')
-        set(value) = prefs.edit().putString("server_url", value.trim().trimEnd('/')).apply()
+        get() {
+            val saved = (prefs.getString("server_url", DEFAULT_SERVER_URL) ?: DEFAULT_SERVER_URL).trim()
+            val cleaned = normalizeServerUrl(saved)
+            return if (cleaned.isBlank() || cleaned.contains("cafaas-api-production.up.railway.app")) {
+                DEFAULT_SERVER_URL
+            } else {
+                cleaned
+            }
+        }
+        set(value) = prefs.edit().putString("server_url", normalizeServerUrl(value)).apply()
 
     var gatewayKey: String
         get() = prefs.getString("gateway_key", "") ?: ""
@@ -138,6 +146,14 @@ class SmsGatewayPrefs(context: Context) {
     }
 
     companion object {
-        const val DEFAULT_SERVER_URL = "https://cafaas-api-production.up.railway.app"
+        const val DEFAULT_SERVER_URL = "https://taught-demographic-raleigh-emphasis.trycloudflare.com"
+
+        fun normalizeServerUrl(raw: String): String {
+            var u = raw.trim().trimEnd('/')
+            if (u.endsWith("/admin", ignoreCase = true)) {
+                u = u.substring(0, u.length - "/admin".length).trimEnd('/')
+            }
+            return u
+        }
     }
 }

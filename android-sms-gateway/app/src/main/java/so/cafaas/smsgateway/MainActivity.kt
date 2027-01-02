@@ -104,7 +104,8 @@ class MainActivity : Activity() {
     }
 
     private fun saveAndStart() {
-        val url = etServerUrl.text.toString().trim().trimEnd('/')
+        val url = SmsGatewayPrefs.normalizeServerUrl(etServerUrl.text.toString())
+        etServerUrl.setText(url)
         val key = etGatewayKey.text.toString().trim()
         val slot = spSimSlot.selectedItemPosition.coerceIn(0, 2)
 

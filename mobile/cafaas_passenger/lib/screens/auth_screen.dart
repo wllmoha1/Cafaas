@@ -999,14 +999,17 @@ class _AuthScreenState extends State<AuthScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.lock_rounded, size: 12, color: CafaasTheme.muted),
-                      SizedBox(width: 5),
-                      Text(
-                        'cafaas-api-production.up.railway.app',
-                        style: TextStyle(fontSize: 11.5, color: CafaasTheme.muted, fontWeight: FontWeight.w600),
+                      const Icon(Icons.lock_rounded, size: 12, color: CafaasTheme.muted),
+                      const SizedBox(width: 5),
+                      Flexible(
+                        child: Text(
+                          Uri.tryParse(widget.api.baseUrl)?.host ?? widget.api.baseUrl,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11.5, color: CafaasTheme.muted, fontWeight: FontWeight.w600),
+                        ),
                       ),
                     ],
                   ),

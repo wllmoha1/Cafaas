@@ -202,7 +202,7 @@
                 android:layout_height="44dp"
                 android:layout_marginTop="4dp"
                 android:background="@drawable/bg_input"
-                android:hint="https://cafaas-api-production.up.railway.app"
+                android:hint="https://taught-demographic-raleigh-emphasis.trycloudflare.com"
                 android:inputType="textUri"
                 android:paddingLeft="12dp"
                 android:paddingRight="12dp"
