@@ -219,11 +219,19 @@ if ($publicUrl) {
 
       Write-Host "[SYNC] Cusbooneysiinayaa server.json ee GitHub si apps-ku u helaan URL-ka cusub..." -ForegroundColor Cyan
       Push-Location $Root
-      $env:GIT_TERMINAL_PROMPT = '0'
-      git add server.json 2>$null | Out-Null
-      git commit --only server.json -m "chore: update live CAFAAS server URL" 2>$null | Out-Null
-      git push origin main 2>$null | Out-Null
-      if ($LASTEXITCODE -eq 0) {
+      $prevEap = $ErrorActionPreference
+      $ErrorActionPreference = 'Continue'
+      try {
+        $env:GIT_TERMINAL_PROMPT = '0'
+        cmd /c "git -c core.autocrlf=false add server.json >nul 2>&1"
+        cmd /c "git -c core.autocrlf=false commit --only server.json -m ""chore: update live CAFAAS server URL"" >nul 2>&1"
+        cmd /c "git push origin main >nul 2>&1"
+        $pushExit = $LASTEXITCODE
+      } finally {
+        $ErrorActionPreference = $prevEap
+        Pop-Location
+      }
+      if ($pushExit -eq 0) {
         try {
           Invoke-WebRequest -Uri 'https://purge.jsdelivr.net/gh/wllmoha1/Cafaas@main/server.json' -UseBasicParsing -TimeoutSec 8 | Out-Null
         } catch { }
@@ -231,7 +239,6 @@ if ($publicUrl) {
       } else {
         Write-Host "[DIGNIIN] git push wuu fashilmay (internet-ka hubi). Apps-ku wali waxay sugayaan URL-kii hore ee server.json." -ForegroundColor Yellow
       }
-      Pop-Location
     } else {
       Write-Host "[OK] server.json horey ayuu u lahaa URL-kan." -ForegroundColor Green
     }
