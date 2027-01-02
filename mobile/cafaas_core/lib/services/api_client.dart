@@ -103,9 +103,12 @@ class CafaasApiClient {
       try {
         final sep = rawPointer.contains('?') ? '&' : '?';
         final ptrUri = Uri.parse('$rawPointer${sep}t=$ts');
+        final headers = rawPointer.contains('api.github.com')
+            ? {'Accept': 'application/vnd.github.raw', 'Cache-Control': 'no-cache'}
+            : {'Accept': 'application/json', 'Cache-Control': 'no-cache'};
         final res = await _httpClient
-            .get(ptrUri, headers: {'Accept': 'application/json', 'Cache-Control': 'no-cache'})
-            .timeout(const Duration(seconds: 8));
+            .get(ptrUri, headers: headers)
+            .timeout(const Duration(seconds: 15));
         if (res.statusCode != 200) continue;
         final cleanBody = res.body.replaceFirst('\uFEFF', '').trimLeft();
         final parsed = jsonDecode(cleanBody);
@@ -117,7 +120,7 @@ class CafaasApiClient {
         // Verify candidate actually answers as CAFAAS API before saving
         final check = await _httpClient
             .get(Uri.parse('$candidate/api/health'), headers: {'Accept': 'application/json'})
-            .timeout(const Duration(seconds: 8));
+            .timeout(const Duration(seconds: 15));
         if (check.statusCode != 200) continue;
         final h = jsonDecode(check.body.replaceFirst('\uFEFF', '').trimLeft());
         if (h is Map<String, dynamic> && h['status'] == 'ok') {
@@ -303,7 +306,7 @@ class CafaasApiClient {
         ? <String>[_normalizeBaseUrl(overrideBaseUrl)]
         : <String>[
             baseUrl,
-            ..._candidateUrls.where((u) => u != baseUrl),
+            ..._candidateUrls.where((u) => u != baseUrl && !u.contains('applications-customized-diane-timer')),
           ];
 
     final canRetry = _isSafeToRetry(method, path);

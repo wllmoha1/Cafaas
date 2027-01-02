@@ -133,7 +133,7 @@ $useSsh = ($TunnelMode -eq 'ssh' -or ($TunnelMode -eq 'auto' -and -not $useCloud
 if ($useCloudflare -and (Test-Path $Cloudflared)) {
   if ($token -and $token.Length -gt 20) {
     $cfProc = Start-Process -FilePath $Cloudflared `
-      -ArgumentList @('tunnel', '--no-autoupdate', 'run', '--token', $token) `
+      -ArgumentList @('tunnel', '--no-autoupdate', '--protocol', 'http2', 'run', '--token', $token) `
       -WorkingDirectory $SelfDir `
       -WindowStyle Hidden `
       -RedirectStandardOutput $cfOut `
@@ -143,7 +143,7 @@ if ($useCloudflare -and (Test-Path $Cloudflared)) {
     Start-Sleep -Seconds 3
   } else {
     $cfProc = Start-Process -FilePath $Cloudflared `
-      -ArgumentList @('tunnel', '--no-autoupdate', '--url', "http://127.0.0.1:$Port") `
+      -ArgumentList @('tunnel', '--no-autoupdate', '--protocol', 'http2', '--url', "http://127.0.0.1:$Port") `
       -WorkingDirectory $SelfDir `
       -WindowStyle Hidden `
       -RedirectStandardOutput $cfOut `

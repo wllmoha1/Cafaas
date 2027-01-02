@@ -9,6 +9,7 @@ class CafaasConfig {
   /// and all installed APKs switch automatically without rebuilding!
   static const List<String> discoveryUrls = [
     'https://raw.githubusercontent.com/wllmoha1/Cafaas/main/server.json',
+    'https://api.github.com/repos/wllmoha1/Cafaas/contents/server.json?ref=main',
     'https://cdn.jsdelivr.net/gh/wllmoha1/Cafaas@main/server.json',
   ];
 
